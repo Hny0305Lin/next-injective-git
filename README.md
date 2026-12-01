@@ -12,6 +12,12 @@ igit 希望用 Injective EVM 链上系统驱动下一代 Git 版本控制软件�
 
 想了解 igit 目前做到哪里，可以阅读[项目文档](https://docs.igit.xyz/)、直接访问 [igit.xyz](https://igit.xyz)，也可以在 GitHub 上查看 [`dev` 分支的提交](https://github.com/Hny0305Lin/next-injective-git/tree/dev)。
 
+最后，我想感谢 Injective 官方和 Injective 的各位老师。你们的认可，是对我和 igit 这个项目最大的支持。对于我的不辞而别，我想向你们道歉。对不起，Injective。
+
+我也想向许多一直支持我的朋友说声对不起。也许是我所在的这个中国家庭里，有太多问题交织在一起。最近发生了太多我无法控制的事，包括我的家人在我抵达时反悔，还报了警。我不敢说太多，只能默默承受。
+
+在 AI 时代，我写得出任何代码，做得出任何产品，也能把想到的灵感变成现实。但我做不到让我的父母理解我。:(
+
 此致
 
 LIN MENGJIA
