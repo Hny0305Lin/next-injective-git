@@ -73,7 +73,7 @@ const SUGGESTION_ICONS: Record<string, typeof LayoutDashboard> = {
   Activity: Activity,
   "Discover repositories": GitFork,
   IPFS: HardDrive,
-  "V1 Archive": ArchiveIcon,
+  "Suite v1 archive": ArchiveIcon,
   Settings: SettingsIcon,
   Docs: BookOpen,
 };
@@ -456,7 +456,7 @@ export default function SearchPage() {
             onClick={() => setArchiveOpen((open) => !open)}
             aria-expanded={archiveOpen}
           >
-            <span className="search-archive-toggle-label">View other V1 Archive results</span>
+            <span className="search-archive-toggle-label">View other Suite v1 archive results</span>
             <ChevronDown
               size={14}
               className={`search-archive-chev${archiveOpen ? " open" : ""}`}
@@ -470,7 +470,7 @@ export default function SearchPage() {
               {archive.phase === "loading" && (
                 <div className="search-archive-note muted small" role="status">
                   <LoaderCircle size={12} className="animate-spin" aria-hidden="true" />
-                  Loading V1 archive results...
+                  Loading Suite v1 archive results...
                 </div>
               )}
               {archive.phase === "error" && (
@@ -478,12 +478,12 @@ export default function SearchPage() {
               )}
               {archive.phase === "done" && archive.owner === null && (
                 <div className="search-archive-note muted small">
-                  This query does not resolve to a V1 archive owner.
+                  This query does not resolve to a Suite v1 archive owner.
                 </div>
               )}
               {archive.phase === "done" && archive.owner !== null && archive.repos.length === 0 && (
                 <div className="search-archive-note muted small">
-                  No V1 archive repositories match this query.
+                  No Suite v1 archive repositories match this query.
                 </div>
               )}
               {archive.phase === "done" && archive.repos.map((repo) => (

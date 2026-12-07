@@ -53,7 +53,8 @@ test("page suggestions match built-in app pages", () => {
   assert.equal(matchPageSuggestion("activity").label, "Activity");
   assert.equal(matchPageSuggestion("ipfs").label, "IPFS");
   assert.equal(matchPageSuggestion("dashboard").label, "Dashboard");
-  assert.equal(matchPageSuggestion("archive").label, "V1 Archive");
+  assert.equal(matchPageSuggestion("archive").label, "Suite v1 archive");
+  assert.equal(matchPageSuggestion("suite v1").to, "/archive/cosmwasm-v1");
   assert.equal(matchPageSuggestion("demo"), null);
   assert.equal(matchPageSuggestion(""), null);
   assert.equal(matchPageSuggestion("x"), null);

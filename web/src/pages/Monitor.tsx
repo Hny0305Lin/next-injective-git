@@ -49,7 +49,7 @@ import { Button } from "../components/ui/button";
 import {
   CONFIG_CHANGED_EVENT,
   configuredSuiteDirectories,
-  isSuiteDirectoryConfigured,
+  configForSuite,
   loadConfig,
   networkProfile,
 } from "../lib/profile";
@@ -58,7 +58,6 @@ import {
   EVM_ACTIVITY_BLOCK_WINDOW,
   formatError,
   timeAgo,
-  type ContractTx,
 } from "../lib/chain";
 import { COSMWASM_V1_ARCHIVE, prepareCosmWasmV1Snapshot } from "../lib/cosmwasm-v1";
 import {
@@ -68,8 +67,9 @@ import {
 import { readSuiteVersion, rpcRequest, verifySuite } from "../lib/transport";
 import { BlockSubscriptionManager, type ConnectionState } from "../lib/block-subscription";
 import type { AppConfig } from "../lib/profile";
-import { V3_IPFS, V4_BYOS, versionLabel } from "../lib/suite-compat";
+import { V1_ARCHIVE, V3_IPFS, V4_BYOS, versionLabel } from "../lib/suite-compat";
 import type {
+  SourceSnapshot,
   SourceState,
   MonitorSnapshot,
   IpfsGatewayId,
@@ -136,6 +136,7 @@ const INITIAL_SNAPSHOT: MonitorSnapshot = {
   suiteDirectories: { v3: null, v4: null },
   latestBlock: null,
   activity: [],
+  activitySuiteVersion: null,
   activityError: "",
   v1: { state: "loading", detail: "Checking archive endpoint", checkedAt: null, snapshotHeight: null },
   ipfs: initialIpfsSnapshot(),
@@ -208,7 +209,7 @@ export default function Monitor() {
 
   const refresh = useCallback(async () => {
     const checkedAt = Date.now();
-    const configured = isSuiteDirectoryConfigured(cfg.suiteDirectory);
+    const directories = configuredSuiteDirectories(cfg);
     setRefreshing(true);
     // Sources land in the snapshot independently as they settle: one slow or
     // hanging probe (a long activity walk, a stalled LCD) must not freeze the
@@ -223,94 +224,63 @@ export default function Monitor() {
       setSnapshot((prev) => ({ ...prev, ...(typeof patch === "function" ? patch(prev) : patch) }));
     };
 
-    const suitePromise = configured ? verifySuite(cfg) : Promise.resolve(null);
     const latestPromise = latestEvmBlock(cfg);
-    const activityPromise = configured ? contractActivity(cfg, 50) : Promise.resolve([] as ContractTx[]);
+    const activityPromise = (async () => {
+      if (directories.length === 0) {
+        apply({ activity: [], activitySuiteVersion: null, activityError: "SuiteDirectory is not configured" });
+        return;
+      }
+      try {
+        const [binding, activity] = await Promise.all([verifySuite(cfg), contractActivity(cfg, 50)]);
+        apply({ activity, activitySuiteVersion: binding.version, activityError: "" });
+      } catch (reason) {
+        apply({ activity: [], activitySuiteVersion: null, activityError: formatError(reason) || "EVM activity is unavailable" });
+      }
+    })();
     const v1Promise = prepareCosmWasmV1Snapshot();
     const ipfsPromises = PUBLIC_IPFS_GATEWAYS.map((gateway) => probeGatewayFromBrowser(gateway.endpoint));
 
-    // Resolve each configured directory's on-chain suiteVersion so every card
-    // links the address that actually belongs to its suite generation.
-    const directoriesPromise = (async () => {
+    const suiteProbes = (async () => {
       const reads = await Promise.allSettled(
-        configuredSuiteDirectories(cfg).map(async (address) => ({
+        directories.map(async (address) => ({
           address,
           version: await readSuiteVersion(cfg, address),
         })),
       );
-      const resolved: { v3: string | null; v4: string | null } = { v3: null, v4: null };
-      for (const read of reads) {
-        if (read.status !== "fulfilled") continue;
-        const { address, version } = read.value;
-        if (version === 3n && resolved.v3 == null) resolved.v3 = address;
-        else if (version === 4n && resolved.v4 == null) resolved.v4 = address;
-      }
-      apply({ suiteDirectories: resolved });
-    })();
+      const hasUnreadableDirectory = reads.some((read) => read.status === "rejected");
+      const sources = [
+        { version: V3_IPFS, sourceKey: "evm", directoryKey: "v3" },
+        { version: V4_BYOS, sourceKey: "evmV4", directoryKey: "v4" },
+      ] as const;
 
-    if (!configured) {
-      apply({
-        evm: {
-          state: "not-configured",
-          detail: "Add a verified SuiteDirectory for Suite v3 in Settings",
-          checkedAt,
-        },
-        evmV4: {
-          state: "not-configured",
-          detail: "Add a verified SuiteDirectory for Suite v4 in Settings",
-          checkedAt,
-        },
-      });
-    } else {
-      suitePromise.then(
-        (binding) => {
-          if (binding == null) return;
-          apply({
-            evm: {
-              state: "healthy",
-              detail: `Verified on ${profile.label}`,
-              checkedAt,
-            },
-            evmV4: binding.version === 4n
-              ? {
-                  state: "healthy",
-                  detail: `Verified on ${profile.label}`,
-                  checkedAt,
-                }
-              : {
-                  state: "not-configured",
-                  detail: `Directory is suite v${binding.version}· successor not selected`,
-                  checkedAt,
-                },
-          });
-        },
-        (reason) => {
-          const suiteError = formatError(reason);
-          apply({
-            evm: {
-              state: "unavailable",
-              detail: suiteError || "Suite verification failed",
-              checkedAt,
-              error: suiteError || undefined,
-            },
-            evmV4: {
-              state: "unavailable",
-              detail: `Suite verification failed· successor state unknown`,
-              checkedAt,
-            },
-          });
-        },
-      );
-    }
+      await Promise.all(sources.map(async ({ version, sourceKey, directoryKey }) => {
+        const match = reads.find((read) => read.status === "fulfilled" && read.value.version === version);
+        const address = match?.status === "fulfilled" ? match.value.address : null;
+        let source: SourceSnapshot;
+        if (address == null) {
+          source = hasUnreadableDirectory
+            ? { state: "unavailable", detail: "Could not read a configured SuiteDirectory version", checkedAt }
+            : { state: "not-configured", detail: `Add a verified SuiteDirectory for Suite v${version} in Settings`, checkedAt };
+        } else {
+          try {
+            const binding = await verifySuite(configForSuite(cfg, address));
+            if (binding.version !== version) throw new Error(`Verified Directory reports Suite v${binding.version}`);
+            source = { state: "healthy", detail: `Verified on ${profile.label}`, checkedAt };
+          } catch (reason) {
+            const error = formatError(reason);
+            source = { state: "unavailable", detail: error || "Suite verification failed", checkedAt, error: error || undefined };
+          }
+        }
+        apply((prev) => ({
+          [sourceKey]: source,
+          suiteDirectories: { ...prev.suiteDirectories, [directoryKey]: address },
+        }));
+      }));
+    })();
 
     latestPromise.then(
       (value) => apply({ latestBlock: value }),
       () => apply({ latestBlock: null }),
-    );
-
-    activityPromise.then(
-      (value) => apply({ activity: value, activityError: configured ? "" : "SuiteDirectory is not configured" }),
-      (reason) => apply({ activity: [], activityError: formatError(reason) || (configured ? "" : "SuiteDirectory is not configured") }),
     );
 
     v1Promise.then(
@@ -389,7 +359,7 @@ export default function Monitor() {
       );
     });
 
-    await Promise.allSettled([suitePromise, latestPromise, activityPromise, v1Promise, directoriesPromise, ...ipfsPromises]);
+    await Promise.allSettled([suiteProbes, latestPromise, activityPromise, v1Promise, ...ipfsPromises]);
     if (refreshRunRef.current !== run) return;
     setLastRefresh(checkedAt);
     setRefreshing(false);
@@ -425,6 +395,8 @@ export default function Monitor() {
   const buckets = useMemo(() => activityBuckets(snapshot.activity), [snapshot.activity]);
   const maxBucket = Math.max(...buckets, 1);
   const suiteBadge = sourceBadge(snapshot.evm.state);
+  const suiteV4Badge = sourceBadge(snapshot.evmV4.state);
+  const activityLoading = snapshot.activitySuiteVersion == null && !snapshot.activityError;
   const v1Badge = sourceBadge(snapshot.v1.state);
   const ipfsSnapshots = IPFS_GATEWAY_IDS.map((gatewayId) => snapshot.ipfs[gatewayId]);
   const ipfsBadge = sourceBadge(aggregateGatewayState(ipfsSnapshots), "Reachable");
@@ -501,7 +473,7 @@ export default function Monitor() {
 
         <SourceCard
           icon={ArchiveIcon}
-          title="CosmWasm V1 archive"
+          title={versionLabel(V1_ARCHIVE)}
           source={snapshot.v1}
           description="Independent historical read-only surface"
         >
@@ -567,9 +539,9 @@ export default function Monitor() {
         <MetricCard
           icon={Activity}
           label="Recent activity"
-          value={snapshot.evm.state === "healthy" ? String(snapshot.activity.length) : "—"}
-          detail={snapshot.evm.state === "healthy" ? `up to 50 events · ${EVM_ACTIVITY_BLOCK_WINDOW.toLocaleString()} blocks` : "EVM Suite unavailable"}
-          loading={snapshot.evm.state === "loading"}
+          value={snapshot.activitySuiteVersion == null ? "—" : String(snapshot.activity.length)}
+          detail={snapshot.activityError ? "EVM activity unavailable" : `up to 50 events · ${EVM_ACTIVITY_BLOCK_WINDOW.toLocaleString()} blocks`}
+          loading={activityLoading}
         />
         <MetricCard
           icon={Box}
@@ -597,7 +569,7 @@ export default function Monitor() {
         <TabsList variant="line" className="monitor-tabs-list">
           <TabsTrigger value="activity"><Activity /> Activity</TabsTrigger>
           <TabsTrigger value="storage"><HardDrive /> Storage</TabsTrigger>
-          <TabsTrigger value="migration"><ArchiveIcon /> V1 boundary</TabsTrigger>
+          <TabsTrigger value="migration"><ArchiveIcon /> Suite v1</TabsTrigger>
         </TabsList>
 
         <TabsContent value="activity" className="monitor-tab-content">
@@ -608,7 +580,9 @@ export default function Monitor() {
                   <CardTitle>Activity pulse</CardTitle>
                   <CardDescription>Decoded EVM actions in the latest observation window.</CardDescription>
                 </div>
-                <CardAction><Badge variant="outline">Suite v3</Badge></CardAction>
+                {snapshot.activitySuiteVersion != null && (
+                  <CardAction><Badge variant="outline">Suite v{snapshot.activitySuiteVersion.toString()}</Badge></CardAction>
+                )}
               </CardHeader>
               <CardContent>
                 <div className="monitor-bars" aria-label="Activity distribution across the observed block window">
@@ -622,7 +596,7 @@ export default function Monitor() {
                   ))}
                 </div>
                 <div className="monitor-chart-footer">
-                  <span>{snapshot.activity.length ? `${snapshot.activity.length} decoded events returned` : snapshot.activityError || "No activity returned"}</span>
+                  <span>{activityLoading ? "Checking activity" : snapshot.activityError || `${snapshot.activity.length} decoded events returned`}</span>
                   <span>{EVM_ACTIVITY_BLOCK_WINDOW.toLocaleString()} block sample</span>
                 </div>
               </CardContent>
@@ -636,7 +610,9 @@ export default function Monitor() {
               <CardContent className="monitor-summary-list">
                 <div><span><ShieldCheck size={14} /> Suite v3</span><b>{suiteBadge.label}</b></div>
                 <Separator />
-                <div><span><ArchiveIcon size={14} /> V1 archive</span><b>{v1Badge.label}</b></div>
+                <div><span><Database size={14} /> Suite v4</span><b>{suiteV4Badge.label}</b></div>
+                <Separator />
+                <div><span><ArchiveIcon size={14} /> Suite v1</span><b>{v1Badge.label}</b></div>
                 <Separator />
                 <div><span><HardDrive size={14} /> IPFS probe</span><b>{ipfsBadge.label}</b></div>
                 <Separator />
@@ -653,7 +629,7 @@ export default function Monitor() {
               </div>
             </CardHeader>
             <CardContent className="monitor-table-content">
-              {snapshot.evm.state === "loading" ? (
+              {activityLoading ? (
                 <div className="monitor-skeleton-list"><Skeleton /><Skeleton /><Skeleton /></div>
               ) : snapshot.activity.length === 0 ? (
                 <div className="monitor-empty"><Activity size={20} /><p>{snapshot.activityError || "No recent EVM activity."}</p></div>
@@ -726,7 +702,7 @@ export default function Monitor() {
           <Alert className="monitor-migration-alert">
             <ArchiveIcon />
             <div>
-              <AlertTitle>Legacy CosmWasm V1 is read-only</AlertTitle>
+              <AlertTitle>Suite v1 is read-only</AlertTitle>
               <AlertDescription>
                 The archive remains available at a session snapshot. Migration to Suite v3 or later is required and is not available from this page.
               </AlertDescription>
@@ -744,7 +720,7 @@ export default function Monitor() {
               <div><span>Access</span><Badge variant="outline" className="monitor-badge-warning">Read-only</Badge></div>
               <Separator className="monitor-migration-separator" />
               <div className="monitor-link-row monitor-migration-links">
-                <Link to="/archive/cosmwasm-v1"><ArrowUpRight size={13} /> Open V1 archive viewer</Link>
+                <Link to="/archive/cosmwasm-v1"><ArrowUpRight size={13} /> Open Suite v1 archive viewer</Link>
                 <a href={COSMWASM_V1_ARCHIVE.explorer} target="_blank" rel="noreferrer"><ExternalLink size={13} /> View contract on Explorer</a>
               </div>
             </CardContent>

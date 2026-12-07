@@ -46,7 +46,7 @@ import {
 
 import { ContractTypeBadge } from "./components/ContractTypeBadge";
 import { repoIndexShared, resolveEntryTarget, searchRepoEntries, type RepoIndexEntry, type RepoIndexStatus } from "./lib/repo-index";
-import { V3_IPFS, V4_BYOS, versionLabel } from "./lib/suite-compat";
+import { V1_ARCHIVE, V3_IPFS, V4_BYOS, versionLabel } from "./lib/suite-compat";
 
 import { truncateAddress } from "./lib/utils";
 import {
@@ -79,7 +79,7 @@ const primaryNav = [
   { to: "/monitor", label: "Monitor", icon: Gauge },
   { to: "/mapmonitor", label: "MapMonitor", icon: MapIcon },
   { to: "/ipfs", label: "IPFS", icon: HardDrive },
-  // V1 Archive is reachable at /archive/cosmwasm-v1 (direct URL, search, and
+  // The Suite v1 archive is reachable at /archive/cosmwasm-v1 (direct URL, search, and
   // monitor links) but no longer has a nav entry; Search covers discovery.
   { to: "/settings", label: "Settings", icon: SettingsIcon },
 ];
@@ -101,7 +101,7 @@ const PAGE_SUGGESTION_ICONS: Record<string, typeof LayoutDashboard> = {
   MapMonitor: MapIcon,
   Activity,
   IPFS: HardDrive,
-  "V1 Archive": ArchiveIcon,
+  "Suite v1 archive": ArchiveIcon,
   Settings: SettingsIcon,
   Docs: BookOpen,
 };
@@ -767,11 +767,11 @@ export default function App() {
             </div>
             <div className="side-nav-meta">
               <span className="side-nav-meta-icon"><IconifyIcon icon="brand:cosmwasm" width={14} height={14} aria-hidden="true" /></span>
-              <span><b>CosmWasm V1</b><small>Read-only repository archive</small></span>
+              <span><b>{versionLabel(V1_ARCHIVE)}</b><small>Read-only repository archive</small></span>
             </div>
             <div className="side-nav-meta">
               <span className="side-nav-meta-icon"><IconifyIcon icon="simple-icons:ipfs" width={14} height={14} aria-hidden="true" /></span>
-              <span><b>IPFS</b><small>V2/V3 packfile storage</small></span>
+              <span><b>IPFS</b><small>V3 packfile storage</small></span>
             </div>
           </div>
         </aside>

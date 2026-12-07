@@ -61,7 +61,7 @@ export interface StorageStats {
    * above stay anonymous and never feed the wallet-gated name lists.
    */
   ownerSamples: Record<string, OwnerRepoSamples>;
-  /** Read-only CosmWasm V1 archive observations (separate trust root). */
+  /** Read-only Suite v1 archive observations (separate trust root). */
   v1: { owners: number; repos: number; packs: number };
   sampledAt: number;
   truncated: boolean;

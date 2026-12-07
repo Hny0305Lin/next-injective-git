@@ -93,7 +93,7 @@ export function readerAbiVersion(suiteVersion: bigint): bigint {
  * Human-readable label for the UI version badge.
  */
 export function versionLabel(version: bigint): string {
-  if (version === V1_ARCHIVE) return "V1 Archive";
+  if (version === V1_ARCHIVE) return "Suite v1";
   if (version === V3_IPFS) return "Suite v3 · IPFS";
   if (version === V4_BYOS) return "Suite v4 · BYOS";
   return `Suite v${version} (untested)`;

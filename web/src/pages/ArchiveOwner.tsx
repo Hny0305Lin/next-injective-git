@@ -72,7 +72,7 @@ export default function ArchiveOwner() {
         <div className="surface-panel empty-state">
           <GitBranch size={22} />
           <h3>{repos.length === 0 ? "No archived repositories" : "No matching repositories"}</h3>
-          <p>{repos.length === 0 ? "This owner has no repositories in the V1 contract." : "Try a different repository name."}</p>
+          <p>{repos.length === 0 ? "This owner has no repositories in the Suite v1 archive." : "Try a different repository name."}</p>
         </div>
       ) : (
         <div className="surface-panel repo-list">

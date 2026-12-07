@@ -9,11 +9,11 @@ built-in profiles, and mainnet: **NOT PROVEN** — nothing here authorizes a
 publication switch.
 
 This directory holds the delivered successor suite required by S04
-([ADR 0004](../../docs/adr/0004-mainnet-storage-neutral-successor-and-byos-scope.md)).
+([ADR 0004](https://docs.igit.xyz/docs/adr/mainnet-storage-neutral-successor-and-byos-scope)).
 The legacy v3 sources, ABIs, artifacts and deployment evidence under
 `contracts/evm-v3-ipfs` are untouched; v3 remains the frozen IPFS protocol and both
 suites coexist behind on-chain version dispatch (see
-[suite version compatibility](../../docs/suite-version-compatibility.md)).
+[suite version compatibility](https://docs.igit.xyz/docs/suite-version-compatibility)).
 
 ## Relationship to contracts/evm-v3-ipfs
 

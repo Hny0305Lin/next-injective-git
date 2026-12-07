@@ -22,19 +22,19 @@ write fallback, or mixed backend mode.
 > fixed-block verification, and cutover evidence have passed. A testnet
 > successor Suite (v4) is deployed and active on Injective testnet
 > (`0xf987396475d0a4c96b722e993a95d8720a6292ad`); it is not yet a published
-> public profile. See [suite version compatibility](docs/suite-version-compatibility.md).
+> public profile. See [suite version compatibility](https://docs.igit.xyz/docs/suite-version-compatibility).
 
 **Current Status:** V4 BYOS delivered in testnet scope (updated 2026-10-09) —
 successor Suite deployed and active on Injective testnet, CLI/Web version
 dispatch, real Cloudflare R2 end-to-end Git flows and Web browsing, and
 incremental packs via manifest schema 2
-([ADR 0005](docs/adr/0005-incremental-packs-via-manifest-schema-2.md)), all
+([ADR 0005](https://docs.igit.xyz/docs/adr/incremental-packs-via-manifest-schema-2)), all
 working without Kubo/WSL2/`injectived`. Suite v4 is **not finished**: still
 open are the real AWS S3 canary, real force-push/concurrency races, Blockscout
 verification, Foundry gates (R04), successor publication evidence, security
 review, and mainnet governance approval. See
-[Project Status](docs/project-status.md) for a quick overview or
-[Delivery Roadmap](docs/delivery-roadmap.md) for detailed sequencing.
+[Project Status](https://docs.igit.xyz/docs/project-status) for a quick overview or
+[Delivery Roadmap](https://docs.igit.xyz/docs/delivery-roadmap) for detailed sequencing.
 Architecture decisions and acceptance evidence remain authoritative in their
 dedicated documents.
 
@@ -51,14 +51,14 @@ native Linux tooling; ordinary EVM V2 users do not install WSL2 or
 This remains an acceptance target, not a completed deployment claim. A clean
 Windows machine must complete `init`, `push`, `clone`, `fetch`, `pull`, and ref
 deletion without WSL2, and clean Linux must do the same without `injectived`.
-See [the runtime and migration ADR](docs/adr/0001-evm-v2-runtime-and-migration-scope.md).
+See [the runtime and migration ADR](https://docs.igit.xyz/docs/adr/evm-v2-runtime-and-migration-scope).
 
 Kubo/IPFS is the Suite v3 storage adapter, not the long-term product core.
 Suite v4 (BYOS) delivers pack storage on user-owned Amazon S3 and Cloudflare R2
 buckets only, so an object-storage profile operates without a local Kubo
 daemon; MinIO, other clouds, and generic S3-compatible endpoints are out of
-scope. See [the storage ADR](docs/adr/0002-pluggable-pack-storage.md) and
-[ADR 0004](docs/adr/0004-mainnet-storage-neutral-successor-and-byos-scope.md).
+scope. See [the storage ADR](https://docs.igit.xyz/docs/adr/pluggable-pack-storage) and
+[ADR 0004](https://docs.igit.xyz/docs/adr/mainnet-storage-neutral-successor-and-byos-scope).
 
 ## Components
 
@@ -74,7 +74,7 @@ scope. See [the storage ADR](docs/adr/0002-pluggable-pack-storage.md) and
 The Suite consists of `SuiteDirectory`, `BootstrapCoordinator`,
 `RepositoryCore`, `RecoveryModule`, `ModerationModule`, `EconomicModule`,
 `UsernameModule`, `BadgeModule`, and `ReleaseModule`. See
-[architecture](docs/architecture.md) for their boundaries.
+[architecture](https://docs.igit.xyz/docs/architecture) for their boundaries.
 
 ## User Setup
 
@@ -82,7 +82,7 @@ Suite v3 (IPFS profile) requires Git and native Kubo for push; clone and fetch
 use configured HTTPS IPFS gateways without a local daemon. Suite v4 (BYOS
 profile) requires no Kubo at all: register a storage profile with
 `igit storage add <storage-config.json>` pointing at your own AWS S3 or
-Cloudflare R2 bucket (see the [BYOS spec](docs/storage-byos.md)). Neither
+Cloudflare R2 bucket (see the [BYOS spec](https://docs.igit.xyz/docs/storage-byos)). Neither
 profile requires WSL2 or `injectived`.
 
 ```sh
@@ -167,7 +167,7 @@ The gate checks evidence hashes, approval binding, deployment receipts,
 compiler/source identity, nine runtime code hashes, final active Directory
 state, seven module bindings, fixed-block state comparison, clean-environment
 Git E2E, Web receipts, and security review. Fixture output is never deployment
-evidence. See [release and cutover](docs/release.md).
+evidence. See [release and cutover](https://docs.igit.xyz/docs/release).
 
 ## V1 Archive
 

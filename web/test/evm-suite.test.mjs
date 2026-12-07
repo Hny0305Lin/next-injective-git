@@ -1297,6 +1297,7 @@ test("suite-compat maps protocol versions to ref shapes, readers, and BYOS stora
   assert.equal(readerAbiVersion(4n), 4n);
   assert.equal(readerAbiVersion(5n), FALLBACK_READER_VERSION);
   assert.equal(FALLBACK_READER_VERSION, 4n);
+  assert.equal(versionLabel(1n), "Suite v1");
   assert.equal(versionLabel(3n), "Suite v3 · IPFS");
   assert.equal(versionLabel(4n), "Suite v4 · BYOS");
   assert.match(versionLabel(7n), /untested/);

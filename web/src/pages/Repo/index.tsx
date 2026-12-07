@@ -289,7 +289,7 @@ export default function Repo({ contractKind = "evm-v2" }: RepoProps) {
             className="archive-discovery-link"
             to={`/archive/cosmwasm-v1/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`}
           >
-            Open this locator in the CosmWasm V1 Archive
+            Open this locator in the Suite v1 archive
           </Link>
         )}
       </div>
@@ -509,7 +509,7 @@ export default function Repo({ contractKind = "evm-v2" }: RepoProps) {
           <div>
             <strong id="legacy-migration-title">Migration to Suite v3 or later required</strong>
             <span id="legacy-migration-copy">
-              This repository remains readable from the CosmWasm V1 archive. Editing and current
+              This repository remains readable from the Suite v1 archive. Editing and current
               repository features require a future migration to Suite v3 or later.
             </span>
           </div>
@@ -782,7 +782,7 @@ export default function Repo({ contractKind = "evm-v2" }: RepoProps) {
         />
       ) : view.kind === "sponsors" && isLegacy ? (
         <div className="archive-readonly-message" role="status">
-          Sponsorship is unavailable for archived CosmWasm V1 repositories.
+          Sponsorship is unavailable for archived Suite v1 repositories.
         </div>
       ) : (
         <div className="error" role="alert">ref not found: {view.ref}</div>

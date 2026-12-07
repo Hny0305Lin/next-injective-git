@@ -3,24 +3,16 @@
 Next Injective Git stores control-plane state in a non-upgradeable Injective EVM
 Suite and stores packfiles through version-dispatched data planes: Suite v3
 uses the legacy IPFS/Kubo adapter, and Suite v4 uses BYOS object storage
-(Amazon S3 / Cloudflare R2 only). Ordinary clients trust only one configured
-`SuiteDirectory`; never add a direct module address, compatibility backend,
-legacy fallback, proxy, diamond, or `delegatecall` path.
+(Amazon S3 / Cloudflare R2 only). A verified `SuiteDirectory` is the sole
+contract trust root for each Suite operation. Never add a direct module
+address, compatibility backend, legacy fallback, proxy, diamond, or
+`delegatecall` path.
 
-**Current Project Status:** V4 BYOS delivered in testnet scope (updated
-2026-10-09): the successor Suite (suiteVersion 4) is deployed and active on
-Injective testnet, the CLI and Web dispatch by on-chain suite version, and
-real R2 end-to-end Git flows plus Web browsing work without
-Kubo/WSL2/`injectived`. Remaining open items: real AWS S3 canary, real
-force-push/concurrency races, Blockscout verification, Foundry gates (R04),
-successor publication evidence, security review, and mainnet governance
-approval. Incremental packs (S08) are delivered and
-verified with a real testnet/R2 incremental push
-([ADR 0005](docs/adr/0005-incremental-packs-via-manifest-schema-2.md);
-manifest schema 2 on Suite v4, no contract change). See
-[docs/project-status.md](docs/project-status.md)
-(English) or [docs/project-status-zh.md](docs/project-status-zh.md) (中文) for
-a comprehensive status overview.
+See [project status (English)](https://docs.igit.xyz/docs/project-status),
+[项目状态（中文）](https://docs.igit.xyz/zh/docs/project-status), and the
+[backlog](https://docs.igit.xyz/docs/backlog) for delivery and acceptance
+status. The incremental pack design is recorded in
+[ADR 0005](https://docs.igit.xyz/docs/adr/incremental-packs-via-manifest-schema-2).
 
 ## Why EVM V2
 
@@ -36,13 +28,13 @@ version. Suite v3 (IPFS) and Suite v4 (BYOS successor) coexist; clients select
 the reader/writer path from the on-chain `suiteVersion()`. Completion requires
 clean native Windows and Linux acceptance; source code or CI configuration
 alone is not evidence. See
-[ADR 0001](docs/adr/0001-evm-v2-runtime-and-migration-scope.md).
+[ADR 0001](https://docs.igit.xyz/docs/adr/evm-v2-runtime-and-migration-scope).
 
 Storage is split by suite version and must stay split: v3 is the frozen
 IPFS/Kubo legacy path, and v4 is the delivered BYOS successor whose cloud
 providers are limited to Amazon S3 and Cloudflare R2 (see
-[ADR 0002](docs/adr/0002-pluggable-pack-storage.md) and
-[ADR 0004](docs/adr/0004-mainnet-storage-neutral-successor-and-byos-scope.md)).
+[ADR 0002](https://docs.igit.xyz/docs/adr/pluggable-pack-storage) and
+[ADR 0004](https://docs.igit.xyz/docs/adr/mainnet-storage-neutral-successor-and-byos-scope)).
 MinIO, other clouds, arbitrary S3-compatible endpoints, and self-hosted object
 stores are out of scope for v4 production configuration. Do not retrofit bucket
 storage onto v3 or IPFS onto v4.
@@ -61,32 +53,43 @@ storage onto v3 or IPFS onto v4.
 - `archive/cosmwasm-v1`: isolated read-only historical source and evidence
   tooling. Never import it into ordinary runtime, CI, or release paths.
 
-Published profiles intentionally leave `SuiteDirectory` empty until real
-deployment and cutover evidence is approved. Do not add an address from a test,
-example, source artifact, or unreviewed deployment.
+### SuiteDirectory profiles
+
+- The CLI uses one configured `SuiteDirectory` per profile. Its built-in
+  release profiles leave the address empty under the CLI release profile
+  check. See [CLI config](cli/internal/config/config.go).
+- The Web testnet profile lists Suite v4 BYOS and Suite v3 IPFS. Discovery and
+  browsing can query multiple enabled directories. Each repository operation
+  uses its own verified directory, and repository creation uses the primary
+  enabled directory. See [Web profiles](web/src/lib/profile.ts) and
+  [repository operations](web/src/lib/registry.ts).
+- Changes to either client's built-in addresses require approved deployment
+  and cutover evidence and the corresponding release profile check. The
+  [Web release profile check](web/scripts/release-profile-check.mjs) enforces
+  the allowlist for named testnet directories. Keep test, example, and
+  unreviewed addresses out of built-in profiles.
 
 ## Documentation System
 
-Documentation lives in a two-repository layout. This repository is the
-content source of truth (`docs/`, plus the canonical rules in this file);
-the bilingual Docusaurus 3 site (Node >= 24) lives in the separate
-`next-injective-git-docs` repository (`docs-site/` toolchain plus a
-read-only mirror of this repo's `docs/`). Never move, rename, or rewrite
-existing `docs/` files here (new files are allowed). English is the single
-source of truth; Simplified Chinese is served through Docusaurus i18n under
-`/zh/` and must never run ahead of the English status wording.
+The [next-injective-git-docs repository](https://github.com/Hny0305Lin/next-injective-git-docs)
+holds the project documentation in `docs/` and the bilingual Docusaurus 3
+site (Node >= 24) in `docs-site/`. Keep the main repository free of a top-level
+`docs/` directory. English is the single source of truth. Preserve existing
+page paths when updating guides, reference pages, and status summaries.
+Keep ADRs, plans, and evidence immutable as described under Safety Properties.
+Simplified Chinese is served through Docusaurus i18n under `/zh/` and must
+stay aligned with the English status wording.
 
-- Content flow: edit `docs/` in this repo → in the docs repo run
-  `npm run sync:docs` (mirrors `docs/`; the docs repo's `docs/` folder is
-  generated output, never hand-edited) → `npm run build` → commit and push
-  to `next-injective-git-docs` `main`, which triggers its CI and Vercel
-  deployment. This repo's `.gitignore` intentionally excludes `docs-site/`.
-- Adding/changing a page: author the English page in `docs/`, register it in
-  the docs repo's `docs-site/sidebars.js` (explicit list; no front matter on
-  evidence files), run `npm run gen:zh-stubs`, then replace the stub with a
-  real translation. Check `docs/glossary.md` before translating; if a term
-  is missing, extend the glossary first. Untranslated pages must keep an
-  explicit "Translation in progress" stub - never silently missing.
+- Check `git status --short` in both repositories. Edit the English source in
+  the docs repository's `docs/` and run `npm --prefix docs-site run build`
+  from that repository to verify both languages. For publication, review the
+  diff and stage only changes for the current task. Pushing to
+  `next-injective-git-docs` `main` triggers its CI and Vercel deployment.
+- Register new pages in the docs repository's `docs-site/sidebars.js` and run
+  `npm --prefix docs-site run gen:zh-stubs`. Check `docs/glossary.md` before
+  translating and extend it for missing terms. Update the Chinese translation
+  for each changed English page. Untranslated pages must have an explicit
+  "Translation in progress" stub.
 - Terminology boundaries: Suite v3 = legacy IPFS/Kubo; Suite v4 = BYOS
   successor (production configuration: Amazon S3 and Cloudflare R2 only).
   The six mainland-China S3-compatible providers tracked in
@@ -100,13 +103,14 @@ source of truth; Simplified Chinese is served through Docusaurus i18n under
   `avatars.githubusercontent.com`.
 - Contributors: `docs-site/src/generated/contributors.json` (docs repo) is
   generated only by `npm run fetch:contributors` (build-time GitHub API
-  against this repository, optional `GITHUB_TOKEN` env var; never hand-edit,
-  never fetch at browser runtime; on failure fall back to the committed
-  cache, else hide the homepage section).
+  against this repository). Set `GITHUB_TOKEN` in the environment if needed
+  and keep it out of Git. Never hand-edit the cache or fetch at browser
+  runtime. On failure, use the committed cache if available and hide the
+  homepage section if no cache exists.
 - CI gate: the docs repo's `.github/workflows/docs.yml` builds the site on
-  changes to `docs-site/**`, `docs/**` (the mirror), and itself. Do not
+  changes to `docs-site/**`, `docs/**`, and itself. Do not
   modify this repo's `ci.yml`/`release.yml` or Required Checks scripts for
-  documentation work.
+  documentation work. Documentation content checks run in the site build.
 - Deployment: user-operated Vercel (imports `next-injective-git-docs`) +
   Cloudflare DNS per the docs repo's `docs-site/DEPLOYMENT.md`. Agents
   produce static build output, commits, and guidance only - no Vercel/
@@ -120,14 +124,19 @@ source of truth; Simplified Chinese is served through Docusaurus i18n under
 (cd cli && go vet ./... && go test ./...)
 (cd web && npm ci && npm run test:api && npm run typecheck && npm run build)
 npm ci --prefix contracts/evm-v3-ipfs
+npm run check --prefix contracts/evm-v3-ipfs
+npm ci --prefix contracts/evm-v4-byos
+npm run check --prefix contracts/evm-v4-byos
 bash scripts/evm-v2-check.sh --required
 bash scripts/suite-readiness.sh --required
 bash scripts/migration-cutover-readiness-test.sh
 ```
 
-CI also runs Go race tests, native Windows tests, source/profile guards, and
-release asset verification. A missing compiler or Foundry executable must fail
-required gates rather than become a passing skip.
+The two `npm run check` commands check the locked Solidity compiler, ABIs,
+and artifacts for their respective suites. The Foundry gate in
+`scripts/evm-v2-check.sh` targets Suite v3. CI also runs Go race tests, native
+Windows tests, source/profile guards, and release asset verification. A
+missing compiler or Foundry executable must fail required gates.
 
 ## Safety Properties
 

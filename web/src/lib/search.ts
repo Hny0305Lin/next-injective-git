@@ -71,7 +71,7 @@ export const PAGE_SUGGESTIONS: readonly PageSuggestion[] = [
   { label: "MapMonitor", to: "/mapmonitor", keywords: ["mapmonitor", "map monitor", "map"] },
   { label: "Activity", to: "/explorer", keywords: ["explorer", "activity"] },
   { label: "IPFS", to: "/ipfs", keywords: ["ipfs"] },
-  { label: "V1 Archive", to: "/archive/cosmwasm-v1", keywords: ["archive", "v1 archive", "cosmwasm"] },
+  { label: "Suite v1 archive", to: "/archive/cosmwasm-v1", keywords: ["archive", "suite v1", "v1 archive", "cosmwasm"] },
   { label: "Settings", to: "/settings", keywords: ["settings", "setting"] },
   // "doc" needs no explicit keyword: 3+ character prefix matching maps it to
   // "docs" while keeping "docker"-style queries unmatched.

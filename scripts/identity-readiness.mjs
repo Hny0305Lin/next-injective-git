@@ -26,7 +26,6 @@ const core = read("contracts/evm-v3-ipfs/src/RepositoryCore.sol");
 const webAbi = read("web/src/lib/abis.ts");
 const webRegistry = read("web/src/lib/registry.ts");
 const goRegistry = read("cli/internal/chain/evm_suite_registry.go");
-const identityDoc = read("docs/evm-v2-repo-identity.md");
 
 const hasFunction = (name, inputTypes) => abi.some((entry) =>
   entry.type === "function" && entry.name === name
@@ -55,8 +54,6 @@ check(/rejectOwnershipTransferWithEvm[\s\S]*?"cancelOwnershipTransfer"/.test(web
   "Web rejection must call cancelOwnershipTransfer");
 check(/func \(s \*EVMSuiteRegistry\) RejectOwnershipTransfer[\s\S]*?return s\.CancelOwnershipTransfer/.test(goRegistry),
   "CLI rejection must call CancelOwnershipTransfer");
-check(identityDoc.includes("mutually exclusive"),
-  "repository identity documentation must record transfer/recovery mutual exclusion");
 
 if (failures.length > 0) {
   for (const failure of failures) console.error(`FAIL: ${failure}`);
@@ -64,4 +61,4 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-console.log("IDENTITY READINESS: PASS (Suite ABI, transfer cancellation mapping, and identity rules)");
+console.log("IDENTITY READINESS: PASS (Suite ABI and transfer cancellation mapping)");

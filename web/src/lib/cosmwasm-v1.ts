@@ -79,14 +79,14 @@ export function formatCosmWasmV1Error(error: unknown, resource: "owner" | "repos
     return `Could not find this archived ${resource}. Check the ${resource === "owner" ? "address or username" : "owner and repository name"}.`;
   }
   if (message.includes("network error") || message.includes("failed to fetch")) {
-    return "The CosmWasm V1 archive is temporarily unreachable. Check your connection and try again.";
+    return "The Suite v1 archive is temporarily unreachable. Check your connection and try again.";
   }
-  return `CosmWasm V1 archive query failed: ${error.message}`;
+  return `Suite v1 archive query failed: ${error.message}`;
 }
 
 function record(value: unknown, label: string): JsonRecord {
   if (value == null || typeof value !== "object" || Array.isArray(value)) {
-    throw new CosmWasmV1ArchiveError(`CosmWasm V1 returned invalid ${label}`);
+    throw new CosmWasmV1ArchiveError(`Suite v1 returned invalid ${label}`);
   }
   return value as JsonRecord;
 }
@@ -96,18 +96,18 @@ async function readJsonBounded(response: Response, label: string): Promise<unkno
   if (contentLength) {
     const length = Number(contentLength);
     if (Number.isFinite(length) && length > MAX_RESPONSE_BYTES) {
-      throw new CosmWasmV1ArchiveError(`CosmWasm V1 ${label} response is too large`);
+      throw new CosmWasmV1ArchiveError(`Suite v1 ${label} response is too large`);
     }
   }
   if (typeof response.arrayBuffer === "function") {
     const bytes = new Uint8Array(await response.arrayBuffer());
     if (bytes.byteLength > MAX_RESPONSE_BYTES) {
-      throw new CosmWasmV1ArchiveError(`CosmWasm V1 ${label} response is too large`);
+      throw new CosmWasmV1ArchiveError(`Suite v1 ${label} response is too large`);
     }
     try {
       return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
     } catch {
-      throw new CosmWasmV1ArchiveError(`CosmWasm V1 returned malformed ${label} JSON`, response.status);
+      throw new CosmWasmV1ArchiveError(`Suite v1 returned malformed ${label} JSON`, response.status);
     }
   }
   return response.json();
@@ -115,21 +115,21 @@ async function readJsonBounded(response: Response, label: string): Promise<unkno
 
 function stringField(value: unknown, label: string): string {
   if (typeof value !== "string") {
-    throw new CosmWasmV1ArchiveError(`CosmWasm V1 returned invalid ${label}`);
+    throw new CosmWasmV1ArchiveError(`Suite v1 returned invalid ${label}`);
   }
   return value;
 }
 
 function numberField(value: unknown, label: string): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
-    throw new CosmWasmV1ArchiveError(`CosmWasm V1 returned invalid ${label}`);
+    throw new CosmWasmV1ArchiveError(`Suite v1 returned invalid ${label}`);
   }
   return value;
 }
 
 function moderationStatus(value: unknown): ModerationStatus {
   if (value === "active" || value === "frozen" || value === "delisted") return value;
-  throw new CosmWasmV1ArchiveError("CosmWasm V1 returned an invalid moderation status");
+  throw new CosmWasmV1ArchiveError("Suite v1 returned an invalid moderation status");
 }
 
 function archiveOwner(value: string): string {
@@ -198,7 +198,7 @@ async function loadSnapshotHeight(): Promise<number> {
     const rawHeight = stringField(header.height, "latest block height");
     const height = Number(rawHeight);
     if (!Number.isSafeInteger(height) || height <= 0) {
-      throw new CosmWasmV1ArchiveError("CosmWasm V1 returned an invalid latest block height");
+      throw new CosmWasmV1ArchiveError("Suite v1 returned an invalid latest block height");
     }
     preferredEndpoint = COSMWASM_V1_LCD_ENDPOINTS.indexOf(endpoint);
     return height;
@@ -207,12 +207,12 @@ async function loadSnapshotHeight(): Promise<number> {
     const labels = COSMWASM_V1_LCD_ENDPOINTS.map((endpoint) => endpoint.label).join(", ");
     throw new CosmWasmV1ArchiveError(
       lastNetworkError instanceof Error
-        ? `CosmWasm V1 network error (${labels}): ${lastNetworkError.message}`
-        : `CosmWasm V1 network error (${labels})`,
+        ? `Suite v1 network error (${labels}): ${lastNetworkError.message}`
+        : `Suite v1 network error (${labels})`,
     );
   }
   throw new CosmWasmV1ArchiveError(
-    `CosmWasm V1 latest block query failed on every endpoint (last HTTP ${lastStatus ?? "unknown"})`,
+    `Suite v1 latest block query failed on every endpoint (last HTTP ${lastStatus ?? "unknown"})`,
     lastStatus ?? undefined,
   );
 }
@@ -269,7 +269,7 @@ export async function queryCosmWasmV1<T>(query: JsonRecord): Promise<T> {
       // Server-side failures (rate limits, pruned pinned state, node errors)
       // are endpoint-local: move on to the next candidate.
       lastServerError = new CosmWasmV1ArchiveError(
-        `CosmWasm V1 query failed (HTTP ${response.status})`,
+        `Suite v1 query failed (HTTP ${response.status})`,
         response.status,
       );
       continue;
@@ -281,7 +281,7 @@ export async function queryCosmWasmV1<T>(query: JsonRecord): Promise<T> {
     } catch (cause) {
       if (cause instanceof CosmWasmV1ArchiveError) throw cause;
       throw new CosmWasmV1ArchiveError(
-        `CosmWasm V1 returned malformed JSON (HTTP ${response.status})`,
+        `Suite v1 returned malformed JSON (HTTP ${response.status})`,
         response.status,
       );
     }
@@ -292,11 +292,11 @@ export async function queryCosmWasmV1<T>(query: JsonRecord): Promise<T> {
       // repository); they must not be retried against another endpoint.
       const message = typeof envelope.message === "string"
         ? envelope.message
-        : `CosmWasm V1 query failed (HTTP ${response.status})`;
+        : `Suite v1 query failed (HTTP ${response.status})`;
       throw new CosmWasmV1ArchiveError(message, response.status);
     }
     if (!("data" in envelope)) {
-      throw new CosmWasmV1ArchiveError("CosmWasm V1 response is missing data", response.status);
+      throw new CosmWasmV1ArchiveError("Suite v1 response is missing data", response.status);
     }
     preferredEndpoint = COSMWASM_V1_LCD_ENDPOINTS.indexOf(endpoint);
     return envelope.data as T;
@@ -305,8 +305,8 @@ export async function queryCosmWasmV1<T>(query: JsonRecord): Promise<T> {
   const labels = COSMWASM_V1_LCD_ENDPOINTS.map((endpoint) => endpoint.label).join(", ");
   throw new CosmWasmV1ArchiveError(
     lastNetworkError instanceof Error
-      ? `CosmWasm V1 network error (${labels}): ${lastNetworkError.message}`
-      : `CosmWasm V1 network error (${labels})`,
+      ? `Suite v1 network error (${labels}): ${lastNetworkError.message}`
+      : `Suite v1 network error (${labels})`,
   );
 }
 
@@ -327,7 +327,7 @@ function parseRepo(value: unknown): RepoInfo {
 function parseRef(value: unknown): RefInfo {
   const raw = record(value, "repository ref");
   if (!Array.isArray(raw.pack_uris)) {
-    throw new CosmWasmV1ArchiveError("CosmWasm V1 returned invalid pack URIs");
+    throw new CosmWasmV1ArchiveError("Suite v1 returned invalid pack URIs");
   }
   return {
     ref_name: stringField(raw.ref_name, "ref name"),
@@ -369,18 +369,18 @@ export async function listCosmWasmV1Repos(owner: string): Promise<RepoInfo[]> {
       list_repos: { owner: address, start_after: startAfter, limit: PAGE_SIZE },
     }), "repository list");
     if (!Array.isArray(data.repos)) {
-      throw new CosmWasmV1ArchiveError("CosmWasm V1 returned an invalid repository list");
+      throw new CosmWasmV1ArchiveError("Suite v1 returned an invalid repository list");
     }
     const page = data.repos.map(parseRepo);
     repositories.push(...page);
     if (page.length < PAGE_SIZE) return repositories;
     const next = page.at(-1)?.name;
     if (!next || next === startAfter) {
-      throw new CosmWasmV1ArchiveError("CosmWasm V1 repository cursor did not advance");
+      throw new CosmWasmV1ArchiveError("Suite v1 repository cursor did not advance");
     }
     startAfter = next;
   }
-  throw new CosmWasmV1ArchiveError("CosmWasm V1 repository pagination exceeded its safety limit");
+  throw new CosmWasmV1ArchiveError("Suite v1 repository pagination exceeded its safety limit");
 }
 
 export async function listCosmWasmV1Refs(owner: string, repo: string): Promise<RefInfo[]> {
@@ -395,16 +395,16 @@ export async function listCosmWasmV1Refs(owner: string, repo: string): Promise<R
       list_refs: { owner: address, repo: name, start_after: startAfter, limit: PAGE_SIZE },
     }), "ref list");
     if (!Array.isArray(data.refs)) {
-      throw new CosmWasmV1ArchiveError("CosmWasm V1 returned an invalid ref list");
+      throw new CosmWasmV1ArchiveError("Suite v1 returned an invalid ref list");
     }
     const page = data.refs.map(parseRef);
     refs.push(...page);
     if (page.length < PAGE_SIZE) return refs;
     const next = page.at(-1)?.ref_name;
     if (!next || next === startAfter) {
-      throw new CosmWasmV1ArchiveError("CosmWasm V1 ref cursor did not advance");
+      throw new CosmWasmV1ArchiveError("Suite v1 ref cursor did not advance");
     }
     startAfter = next;
   }
-  throw new CosmWasmV1ArchiveError("CosmWasm V1 ref pagination exceeded its safety limit");
+  throw new CosmWasmV1ArchiveError("Suite v1 ref pagination exceeded its safety limit");
 }

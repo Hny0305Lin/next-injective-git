@@ -127,7 +127,7 @@ export default function Archive() {
           <div className="section-heading">
             <div>
               <h2 id="archive-owned-title">Your archived repositories</h2>
-              <p>{repos.length} repositories in the V1 contract.</p>
+              <p>{repos.length} repositories in the Suite v1 archive.</p>
             </div>
             <Link to={`/archive/cosmwasm-v1/${encodeURIComponent(address)}`} className="page-heading-action">
               View namespace <ArrowRight size={14} />
@@ -136,7 +136,7 @@ export default function Archive() {
           {repos.length === 0 ? (
             <div className="surface-panel empty-state compact">
               <GitBranch size={20} />
-              <p>No CosmWasm V1 repositories for this address.</p>
+              <p>No Suite v1 repositories for this address.</p>
             </div>
           ) : (
             <div className="surface-panel repo-list">

@@ -1,5 +1,5 @@
 import { Archive, Boxes, Database } from "lucide-react";
-import { V3_IPFS, V4_BYOS, usesByosStorage, versionLabel } from "../lib/suite-compat";
+import { V1_ARCHIVE, V3_IPFS, V4_BYOS, usesByosStorage, versionLabel } from "../lib/suite-compat";
 
 export type RepositoryContractKind = "evm-v2" | "cosmwasm-v1";
 
@@ -25,11 +25,11 @@ export function ContractTypeBadge({
     );
   }
   const Icon = legacy ? Archive : Boxes;
-  const label = legacy ? "CosmWasm V1" : "Suite v3";
+  const label = legacy ? versionLabel(V1_ARCHIVE) : "Suite v3";
   return (
     <span
       className={`contract-type-badge ${legacy ? "contract-cosmwasm" : "contract-evm"}`}
-      title={legacy ? "Read-only CosmWasm V1 archive contract" : versionLabel(V3_IPFS)}
+      title={legacy ? "Read-only Suite v1 archive contract" : versionLabel(V3_IPFS)}
     >
       <Icon size={11} aria-hidden="true" />
       {label}

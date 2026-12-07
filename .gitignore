@@ -19,7 +19,6 @@ contracts/evm-v3-ipfs/node_modules/
 contracts/evm-v3-ipfs/cache/
 contracts/evm-v3-ipfs/out/
 /.codex-foundry-*/
-/docs/juice-check.haxeml
 
 # logs / scratch
 *.log

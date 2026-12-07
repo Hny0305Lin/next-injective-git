@@ -16,6 +16,7 @@ export interface MonitorSnapshot {
   suiteDirectories: { v3: string | null; v4: string | null };
   latestBlock: bigint | null;
   activity: ContractTx[];
+  activitySuiteVersion: bigint | null;
   activityError: string;
   v1: SourceSnapshot & { snapshotHeight: number | null };
   ipfs: Record<IpfsGatewayId, IpfsGatewaySnapshot>;

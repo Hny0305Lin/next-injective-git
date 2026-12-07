@@ -39,7 +39,7 @@ import {
 } from "../lib/chain";
 import { prepareCosmWasmV1Snapshot } from "../lib/cosmwasm-v1";
 import { BROWSER_GATEWAY_PROBE_SAMPLE_COUNT, probeGatewayFromBrowser } from "../lib/ipfs-probe";
-import { V3_IPFS, V4_BYOS, versionLabel } from "../lib/suite-compat";
+import { V1_ARCHIVE, V3_IPFS, V4_BYOS, versionLabel } from "../lib/suite-compat";
 import { useWallet } from "../lib/WalletContext";
 import type {
   IpfsGatewayDefinition,
@@ -310,7 +310,7 @@ function edgeIcon(): L.DivIcon {
 // Live marquee. The card components are the exact ones rendered by the Monitor
 // page, and every snapshot comes from the same read-only collection functions
 // the Monitor page runs: verifySuite, eth_blockNumber, contractActivity,
-// browser gateway probes, and the CosmWasm V1 archive snapshot. Metadata
+// browser gateway probes, and the Suite v1 archive snapshot. Metadata
 // below mirrors the Monitor page's public gateway/provider inventories.
 // ---------------------------------------------------------------------------
 
@@ -439,7 +439,7 @@ function MarqueeGroup({
       <div className="mapmonitor-marquee-item">
         <SourceCard
           icon={ArchiveIcon}
-          title="CosmWasm V1 archive"
+          title={versionLabel(V1_ARCHIVE)}
           description="Independent historical read-only surface"
           source={probe.v1}
         />
@@ -1278,9 +1278,9 @@ export default function MapMonitor() {
                   </li>
                 );
               })}
-            <li title="CosmWasm V1 archive · read-only snapshot, separate trust root">
+            <li title="Suite v1 archive · read-only snapshot, separate trust root">
               <i aria-hidden="true" style={{ background: "#71717a" }} />
-              <span>CosmWasm V1 archive</span>
+              <span>Suite v1 archive</span>
               <b>{boardData != null ? boardData.v1.packs.toLocaleString("en-US") : "—"}</b>
               <b>{boardData != null ? boardData.v1.repos.toLocaleString("en-US") : "—"}</b>
             </li>
@@ -1290,7 +1290,7 @@ export default function MapMonitor() {
             {board.state === "unconfigured" && "SuiteDirectory not configured"}
             {board.state === "error" && "Stats unavailable · chain read failed"}
             {board.state === "ready" &&
-              `${board.cached ? `Cached ${sampleAgeLabel(board.data.sampledAt)}` : "Live"} · ${board.data.observedOwners} owners · ${board.data.repos}/${board.data.reposDiscovered} EVM + ${board.data.v1.repos} V1 repos${board.data.truncated ? " · bounded" : ""}`}
+              `${board.cached ? `Cached ${sampleAgeLabel(board.data.sampledAt)}` : "Live"} · ${board.data.observedOwners} owners · ${board.data.repos}/${board.data.reposDiscovered} EVM + ${board.data.v1.repos} Suite v1 repos${board.data.truncated ? " · bounded" : ""}`}
           </span>
           </div>
         </div>
