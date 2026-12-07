@@ -1,4 +1,5 @@
-import { CheckCircle2, ExternalLink, LoaderCircle, Lock, RotateCcw, Save } from "lucide-react";
+import { Select } from "@base-ui/react/select";
+import { Check, CheckCircle2, ChevronDown, ExternalLink, LoaderCircle, Lock, RotateCcw, Save } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { PublicDirectoryHero } from "../components/PublicDirectoryHero";
@@ -41,8 +42,9 @@ export default function Settings() {
     setSuiteVerified(false);
   };
 
-  const setProfile = (event: React.ChangeEvent<HTMLSelectElement>) => {
-    const next = configForProfile(event.target.value as NetworkProfileId);
+  const setProfile = (profileId: NetworkProfileId | null) => {
+    if (profileId === null || profileId === cfg.profile) return;
+    const next = configForProfile(profileId);
     setCfg(next);
     setSuiteInput(next.suiteDirectory);
     setSaved(false);
@@ -94,12 +96,31 @@ export default function Settings() {
           Stored in your browser only. Endpoints, chain IDs, and contract addresses come from the selected profile.
         </p>
 
-        <label htmlFor="network-profile">Profile</label>
-        <select id="network-profile" className="field" value={cfg.profile} onChange={setProfile}>
-          {Object.values(NETWORK_PROFILES).map((option) => (
-            <option key={option.id} value={option.id}>{option.label}</option>
-          ))}
-        </select>
+        <Select.Root<NetworkProfileId> id="network-profile" value={cfg.profile} onValueChange={setProfile} modal={false}>
+          <Select.Label className="settings-profile-label">Profile</Select.Label>
+          <Select.Trigger className="settings-profile-trigger">
+            <Select.Value className="settings-profile-value">{profile.label}</Select.Value>
+            <Select.Icon className="settings-profile-chevron">
+              <ChevronDown size={16} aria-hidden="true" />
+            </Select.Icon>
+          </Select.Trigger>
+          <Select.Portal>
+            <Select.Positioner className="settings-profile-positioner" align="start" sideOffset={4} alignItemWithTrigger={false}>
+              <Select.Popup className="settings-profile-popup">
+                <Select.List>
+                  {Object.values(NETWORK_PROFILES).map((option) => (
+                    <Select.Item key={option.id} value={option.id} label={option.label} className="settings-profile-option">
+                      <Select.ItemText>{option.label}</Select.ItemText>
+                      <Select.ItemIndicator>
+                        <Check size={16} aria-hidden="true" />
+                      </Select.ItemIndicator>
+                    </Select.Item>
+                  ))}
+                </Select.List>
+              </Select.Popup>
+            </Select.Positioner>
+          </Select.Portal>
+        </Select.Root>
 
         <div className="settings-profile-meta mono">
           <span>EVM chain <b>{profile.evmChainId}</b></span>

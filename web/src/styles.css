@@ -1545,7 +1545,8 @@ input.field:focus {
 }
 
 /* ---- settings ---- */
-.settings label {
+.settings label,
+.settings-profile-label {
   display: block;
   margin: 14px 0 4px;
   color: var(--fg-muted);
@@ -3062,9 +3063,88 @@ textarea.field:focus,
   font-size: 0.82rem;
 }
 
-.settings select.field {
+.settings-profile-trigger {
   width: 100%;
   max-width: 360px;
+  min-height: 36px;
+  justify-content: space-between;
+  padding-inline: 12px 9px;
+  border-color: var(--input);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+.settings-profile-trigger:hover,
+.settings-profile-trigger[data-popup-open] {
+  background: var(--ui-accent);
+}
+
+.settings-profile-trigger:focus-visible {
+  border-color: var(--ring);
+  outline: 3px solid color-mix(in srgb, var(--ring) 50%, transparent);
+  outline-offset: 0;
+}
+
+.settings-profile-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-profile-chevron {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+
+.settings-profile-positioner {
+  z-index: 50;
+}
+
+.settings-profile-popup {
+  width: var(--anchor-width);
+  max-width: var(--available-width);
+  max-height: var(--available-height);
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 16%);
+  font-size: 0.875rem;
+  transform-origin: var(--transform-origin);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .settings-profile-popup {
+    transition: opacity 100ms ease, transform 100ms ease;
+  }
+
+  .settings-profile-popup[data-starting-style],
+  .settings-profile-popup[data-ending-style] {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+.settings-profile-option {
+  display: flex;
+  min-height: 32px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  cursor: default;
+  user-select: none;
+}
+
+.settings-profile-option[data-highlighted] {
+  background: var(--ui-accent);
+  color: var(--accent-foreground);
+  outline: none;
 }
 
 .settings-suite-input {
