@@ -26,10 +26,16 @@ export function isCosmWasmV1ArchivePath(pathname: string): boolean {
 
 export function findRef(refs: RefInfo[], short: string): RefInfo | undefined {
   return (
+    (short.startsWith("refs/") ? refs.find((r) => r.ref_name === short) : undefined) ??
     refs.find((r) => r.ref_name === `refs/heads/${short}`) ??
     refs.find((r) => r.ref_name === `refs/${short}`) ??
     refs.find((r) => r.ref_name === short)
   );
+}
+
+export function repoRefPath(refs: RefInfo[], refName: string) {
+  const short = shortRef(refName);
+  return findRef(refs, short)?.ref_name === refName ? short : refName;
 }
 
 export interface View {
@@ -41,10 +47,7 @@ export interface View {
 /**
  * decodeURIComponent that tolerates a literal '%' in the segment.
  *
- * Tree/blob links embed file paths without encoding them, so a repository
- * containing a file such as "50%.md" produces a URL whose segment is not valid
- * percent-encoding. decodeURIComponent throws URIError on those, and because
- * parseView runs during render that took down the whole route.
+ * Older tree/blob links could include a literal percent sign in filenames.
  */
 function safeDecode(segment: string): string {
   try {
@@ -77,21 +80,33 @@ export function parseView(splat: string, fallbackRef: string): View {
   }
 }
 
-// ---- shared hook: load a ref's packfiles from IPFS --------------------------
+export function repoBrowseLink(base: string, search: string, ref: string, kind: "tree" | "blob", path = "") {
+  const segments = [kind, ref, ...path.split("/").filter(Boolean)];
+  return base + "/" + segments.map(encodeURIComponent).join("/") + search;
+}
 
 export function useLoadedRef(cfg: AppConfig, store: RepoStore, current: RefInfo) {
-  const [ready, setReady] = useState(false);
-  const [status, setStatus] = useState("");
-  const [err, setErr] = useState("");
+  const [load, setLoad] = useState<{
+    cfg: AppConfig;
+    store: RepoStore;
+    ref: RefInfo;
+    ready: boolean;
+    status: string;
+    err: string;
+  }>();
 
   useEffect(() => {
-    setReady(false);
-    setErr("");
+    let active = true;
+    const publish = (ready: boolean, status = "", err = "") => {
+      if (active) setLoad({ cfg, store, ref: current, ready, status, err });
+    };
     store
-      .loadRefVerifiedDispatch(cfg, current, setStatus)
-      .then(() => setReady(true))
-      .catch((e: unknown) => setErr(String(e)));
-  }, [current.ref_name, current.commit_sha, cfg, store]);
+      .loadRefVerifiedDispatch(cfg, current, (status) => publish(false, status))
+      .then(() => publish(true))
+      .catch((error: unknown) => publish(false, "", String(error)));
+    return () => { active = false; };
+  }, [current, cfg, store]);
 
-  return { ready, status, err };
+  if (load?.ref === current && load.cfg === cfg && load.store === store) return load;
+  return { ready: false, status: "", err: "" };
 }

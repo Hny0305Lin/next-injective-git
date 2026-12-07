@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import "./content.css";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AlertTriangle, ArrowRightLeft, Check, CheckCircle2, Copy, FileCode2, GitBranch, GitCommit, GitFork, LoaderCircle, Pencil, Save, Users, WalletCards, X } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { configForSuite, loadConfig } from "../../lib/chain";
 import { ContractTypeBadge, type RepositoryContractKind } from "../../components/ContractTypeBadge";
 import type { AppConfig } from "../../lib/chain";
@@ -47,8 +48,7 @@ import {
   listCosmWasmV1Refs,
   resolveCosmWasmV1Owner,
 } from "../../lib/cosmwasm-v1";
-import TreeView from "./TreeView";
-import BlobView from "./BlobView";
+import RepoBrowser from "./RepoBrowser";
 import CommitsView from "./CommitsView";
 import CommitView from "./CommitView";
 import RefsTab from "./RefsTab";
@@ -76,12 +76,13 @@ export default function Repo({ contractKind = "evm-v2" }: RepoProps) {
   const params = useParams();
   const owner = params.owner ?? "";
   const repo = params.repo ?? "";
-  const splat = params["*"] ?? "";
   const isLegacy = contractKind === "cosmwasm-v1";
   const cfg = useMemo(() => loadConfig(), []);
   const { connected, provider, openWalletModal } = useWallet();
   const navigate = useNavigate();
   const location = useLocation();
+  // The router's splat is already decoded and loses the boundary in refs like feature/foo.
+  const splat = location.pathname.split("/").slice(isLegacy ? 5 : 3).join("/");
   const forkMetadataNotice = location.state && typeof location.state === "object"
     ? location.state as { forkMetadataError?: string; forkTxHash?: string }
     : null;
@@ -311,6 +312,8 @@ export default function Repo({ contractKind = "evm-v2" }: RepoProps) {
   const suiteSearch = suiteRepositorySearch(info.suite_version, resolvedRepo.suiteDirectory);
   const canonicalBase = sourcePrefix + repositoryPath(resolvedRepo.canonical.owner, resolvedRepo.canonical.name, suiteSearch);
   const ownerBase = `${sourcePrefix}/${resolvedRepo.canonical.owner}`;
+  const cloneTarget = `${resolvedRepo.canonical.owner}/${resolvedRepo.canonical.name}`;
+  const cloneText = cloneProtocol === "igit" ? `igit clone igit://${cloneTarget}` : `${SITE_ORIGIN}/${cloneTarget}`;
   const store = getRepoStore(
     resolvedRepo.repoId
       ? `${cfg.evmChainId}:${resolvedRepo.suiteDirectory?.toLowerCase()}:${resolvedRepo.repoId}`
@@ -578,42 +581,40 @@ export default function Repo({ contractKind = "evm-v2" }: RepoProps) {
         {!isLegacy && (
           <div className="repo-actions">
             <div className="clone-box">
-            <div className="clone-command">
-              <select
-                className="clone-protocol-select"
-                name="clone-protocol"
+              <Select
                 value={cloneProtocol}
-                onChange={(e) => setCloneProtocol(e.target.value as "igit" | "https")}
-                aria-label="clone protocol"
+                onValueChange={(value) => {
+                  if (value === "igit" || value === "https") setCloneProtocol(value);
+                }}
               >
-                <option value="igit">igit://</option>
-                <option value="https">https://</option>
-              </select>
-              <code title={cloneProtocol === "igit" ? `igit clone igit://${resolvedRepo.canonical.owner}/${resolvedRepo.canonical.name}` : `${SITE_ORIGIN}/${resolvedRepo.canonical.owner}/${resolvedRepo.canonical.name}`}>
-                {cloneProtocol === "igit" ? `igit clone igit://${resolvedRepo.canonical.owner}/${resolvedRepo.canonical.name}` : `${SITE_ORIGIN}/${resolvedRepo.canonical.owner}/${resolvedRepo.canonical.name}`}
-              </code>
-            </div>
-            <button
-              className="btn"
-              style={{ padding: "3px 8px", fontSize: "0.78rem" }}
-              onClick={async () => {
-                const url = cloneProtocol === "igit"
-                  ? `igit clone igit://${resolvedRepo.canonical.owner}/${resolvedRepo.canonical.name}`
-                  : `${SITE_ORIGIN}/${resolvedRepo.canonical.owner}/${resolvedRepo.canonical.name}`;
-                try {
-                  await navigator.clipboard.writeText(url);
-                  setCopied(true);
-                  showToast("Clone URL copied");
-                  setTimeout(() => setCopied(false), 1500);
-                } catch {
-                  showToast("Could not copy clone URL");
-                }
-              }}
-              title="copy clone URL"
-              aria-label={copied ? "clone URL copied" : "copy clone URL"}
-            >
-              {copied ? <Check size={14} /> : <Copy size={14} />}
-            </button>
+                <SelectTrigger aria-label="Clone protocol" className="w-24 shrink-0">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="igit">igit://</SelectItem>
+                  <SelectItem value="https">https://</SelectItem>
+                </SelectContent>
+              </Select>
+              <code key={cloneText} tabIndex={0} title={cloneText}>{cloneText}</code>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: "3px 8px", fontSize: "0.78rem" }}
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(cloneText);
+                    setCopied(true);
+                    showToast("Clone URL copied");
+                    setTimeout(() => setCopied(false), 1500);
+                  } catch {
+                    showToast("Could not copy clone URL");
+                  }
+                }}
+                title="copy clone URL"
+                aria-label={copied ? "clone URL copied" : "copy clone URL"}
+              >
+                {copied ? <Check size={14} /> : <Copy size={14} />}
+              </button>
             </div>
             {canEditMetadata && (
               <button
@@ -762,10 +763,8 @@ export default function Repo({ contractKind = "evm-v2" }: RepoProps) {
 
       {refs.length === 0 && tab === "code" ? (
         <p className="muted">empty repository — push something first.</p>
-      ) : view.kind === "tree" && current ? (
-        <TreeView cfg={suiteCfg} store={store} refs={refs} current={current} path={view.path} base={base} search={suiteSearch} />
-      ) : view.kind === "blob" && current ? (
-        <BlobView cfg={suiteCfg} store={store} current={current} path={view.path} base={base} search={suiteSearch} />
+      ) : (view.kind === "tree" || view.kind === "blob") && current ? (
+        <RepoBrowser cfg={suiteCfg} store={store} refs={refs} current={current} kind={view.kind} path={view.path} base={base} search={suiteSearch} />
       ) : view.kind === "commits" && current ? (
         <CommitsView cfg={suiteCfg} store={store} refs={refs} current={current} base={base} search={suiteSearch} />
       ) : view.kind === "commit" ? (

@@ -348,7 +348,7 @@ code, pre, .mono {
 .badge.frozen { color: var(--danger); border-color: rgba(255, 95, 86, 0.4); background: var(--danger-soft); }
 .badge.delisted { color: var(--warn); border-color: rgba(227, 179, 65, 0.4); background: var(--warn-soft); }
 
-button, .btn {
+button:not(:where(.repo-browser button, [data-slot="select-trigger"])), .btn {
   background: var(--bg-hover);
   color: var(--fg);
   border: 1px solid var(--border-strong);
@@ -360,11 +360,11 @@ button, .btn {
   font-family: var(--font-ui);
   transition: border-color 0.12s ease, background 0.12s ease;
 }
-button:hover, .btn:hover {
+button:not(:where(.repo-browser button, [data-slot="select-trigger"])):hover, .btn:hover {
   border-color: rgba(140, 160, 200, 0.45);
   background: #182130;
 }
-button:focus-visible, .btn:focus-visible, input:focus-visible {
+button:not(:where(.repo-browser button, [data-slot="select-trigger"])):focus-visible, .btn:focus-visible, input:focus-visible {
   outline: 2px solid var(--accent-border);
   outline-offset: 1px;
 }
@@ -743,29 +743,6 @@ input.field:focus {
 .crumbs a {
   color: var(--accent-text);
 }
-.clone-box {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-.clone-protocol-select {
-  background: var(--bg-hover);
-  color: var(--fg);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  font-family: var(--font-ui);
-  font-size: 0.78rem;
-  padding: 3px 6px;
-  cursor: pointer;
-}
-.clone-box code {
-  background: var(--bg-inset);
-  border: 1px solid var(--border);
-  padding: 4px 10px;
-  border-radius: var(--radius);
-  font-size: 0.78rem;
-  color: #b6aeff;
-}
 .filelist {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -871,14 +848,7 @@ input.field:focus {
   display: flex;
   gap: 8px;
   align-items: center;
-  min-width: 0;
-  max-width: 100%;
-}
-.clone-command {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 1;
+  width: 48rem;
   min-width: 0;
   max-width: 100%;
 }
@@ -888,12 +858,17 @@ input.field:focus {
   padding: 6px 12px;
   border-radius: var(--radius);
   font-size: 0.8rem;
-  color: #b6aeff;
+  color: var(--fg);
   min-width: 0;
   max-width: 100%;
   flex: 1;
-  overflow-wrap: anywhere;
-  white-space: normal;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
+}
+
+.clone-box code::-webkit-scrollbar {
+  display: none;
 }
 
 /* ---- account menu ---- */
@@ -1375,11 +1350,6 @@ input.field:focus {
     grid-template-columns: minmax(0, 1fr) 108px 34px;
   }
   .clone-box {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-  }
-  .clone-command {
     width: 100%;
   }
   .filelist .muted-cell {
@@ -1795,7 +1765,7 @@ button:disabled,
   padding: 16px;
 }
 
-button,
+button:not(:where(.repo-browser button, [data-slot="select-trigger"])),
 .btn {
   min-height: 34px;
   padding: 0 12px;
@@ -1811,7 +1781,7 @@ button,
   font-weight: 500;
 }
 
-button:hover,
+button:not(:where(.repo-browser button, [data-slot="select-trigger"])):hover,
 .btn:hover {
   color: var(--fg);
   background: var(--bg-hover);
@@ -1819,7 +1789,7 @@ button:hover,
   text-decoration: none;
 }
 
-button:focus-visible,
+button:not(:where(.repo-browser button, [data-slot="select-trigger"])):focus-visible,
 .btn:focus-visible,
 input:focus-visible,
 select:focus-visible,
@@ -2274,16 +2244,9 @@ textarea.field:focus,
   border-bottom-color: var(--fg);
 }
 
-.toolbar select,
-.clone-protocol-select {
+.toolbar select {
   min-height: 34px;
   background: var(--bg);
-  color: var(--fg);
-  border-color: var(--border);
-}
-
-.clone-box code {
-  background: var(--bg-inset);
   color: var(--fg);
   border-color: var(--border);
 }

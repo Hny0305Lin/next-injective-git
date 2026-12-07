@@ -1,34 +1,87 @@
+/* ---- repository browser ---- */
+.repo-browser-header {
+  display: grid;
+  grid-template-columns: minmax(12rem, 15rem) minmax(0, 1fr);
+  align-items: center;
+  gap: 0.75rem 1rem;
+}
+.repo-browser-grid {
+  display: grid;
+  grid-template-columns: minmax(12rem, 15rem) minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
+}
+.repo-browser-sidebar {
+  position: sticky;
+  top: 5rem;
+  min-width: 0;
+}
+.repo-tree-scroll {
+  max-height: min(65vh, 44rem);
+  overflow: auto;
+}
+.repo-directory-row {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.65rem 0.85rem;
+  color: var(--foreground);
+  font-size: 0.9rem;
+  transition: background 150ms ease;
+}
+.repo-directory-row:hover,
+.repo-directory-commit:hover {
+  color: var(--foreground);
+  background: var(--muted-bg);
+  text-decoration: none;
+}
+.repo-directory-row:focus-visible,
+.repo-directory-commit:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+@media (max-width: 820px) {
+  .repo-browser-header,
+  .repo-browser-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .repo-browser-sidebar {
+    position: static;
+  }
+  .repo-tree-scroll {
+    max-height: 12rem;
+  }
+}
+
 /* ---- README / markdown ---- */
-.readme {
-  margin-top: 20px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-}
-.readme-head {
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--border);
-  font-size: 0.78rem;
-  font-weight: 500;
-  color: var(--fg-muted);
-  background: var(--bg-inset);
-}
 .markdown-body {
-  padding: 16px 20px 20px;
-  line-height: 1.6;
-  font-size: 0.86rem;
+  padding: clamp(1rem, 3vw, 2rem);
+  line-height: 1.7;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+  overflow-x: auto;
+}
+.markdown-body > * + * {
+  margin-top: 1em;
 }
 .markdown-body h1,
 .markdown-body h2 {
   border-bottom: 1px solid var(--border);
-  padding-bottom: 6px;
-  font-size: 1.1rem;
+  padding-bottom: 0.4em;
+  line-height: 1.25;
   font-weight: 600;
 }
-.markdown-body h3 {
-  font-size: 0.95rem;
+.markdown-body h1 { font-size: 1.65rem; }
+.markdown-body h2 { font-size: 1.3rem; }
+.markdown-body :is(h3, h4, h5, h6) {
+  font-size: 1.05rem;
   font-weight: 600;
 }
+.markdown-body :is(ul, ol) { padding-inline-start: 1.6em; }
+.markdown-body ul { list-style: disc; }
+.markdown-body ol { list-style: decimal; }
+.markdown-body a { color: var(--accent-3); text-decoration: underline; }
 .markdown-body code {
   background: rgba(110, 130, 165, 0.18);
   border-radius: 4px;
@@ -122,30 +175,54 @@
 }
 
 /* ---- code view ---- */
-.code-grid {
-  display: flex;
-}
-.line-nums {
+.repo-code-content {
   margin: 0;
-  padding: 12px 8px 12px 14px;
+  min-width: 0;
+  padding: 0.8rem 1rem;
+  overflow: auto;
+  max-height: 70vh;
+  font-family: var(--font-mono);
+  font-size: 0.88rem;
+  line-height: 1.65;
+  tab-size: 4;
+  outline-offset: -2px;
+}
+.repo-code-content code {
+  font-size: inherit;
+}
+.repo-code-content:has(.repo-code-line) code {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  min-width: max-content;
+}
+.repo-code-content[data-wrap] code {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.repo-code-line {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  min-height: 1lh;
+  gap: 1rem;
+}
+.repo-code-line-number {
+  color: var(--muted-foreground);
   text-align: right;
-  color: var(--fg-faint);
   user-select: none;
-  font-size: 0.8rem;
-  line-height: 1.55;
-  border-right: 1px solid var(--border);
+  min-width: 2ch;
 }
-.code-body {
-  margin: 0;
-  padding: 12px 16px;
-  font-size: 0.82rem;
-  line-height: 1.55;
-  overflow-x: auto;
-  flex: 1;
-  background: transparent !important;
-}
+.repo-code-line-text { min-width: 0; }
 
-.readme,
+.repo-code-content :is(.hljs-keyword, .hljs-selector-tag, .hljs-meta) { color: light-dark(#a10e45, #ffa1bd); }
+.repo-code-content :is(.hljs-string, .hljs-regexp, .hljs-addition) { color: light-dark(#116329, #8dd9a0); }
+.repo-code-content :is(.hljs-number, .hljs-literal, .hljs-variable, .hljs-attr, .hljs-attribute) { color: light-dark(#034b96, #93c2ff); }
+.repo-code-content :is(.hljs-title, .hljs-type, .hljs-built_in, .hljs-section) { color: light-dark(#6541ac, #c6a9ff); }
+.repo-code-content :is(.hljs-comment, .hljs-quote) { color: var(--muted-foreground); }
+.repo-code-content .hljs-strong { font-weight: 600; }
+.repo-code-content .hljs-emphasis { font-style: italic; }
+
 .diff-file {
   background: var(--bg-raised);
 }

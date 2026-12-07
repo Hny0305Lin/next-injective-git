@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { GitCommit } from "lucide-react";
-import { useLoadedRef, shortRef } from "./useRepoViews";
+import { useLoadedRef } from "./useRepoViews";
+import { RefSelect } from "./RefSelect";
 import type { AppConfig, RefInfo } from "../../lib/chain";
 import type { RepoStore, CommitMeta } from "../../lib/gitstore";
 
@@ -23,7 +24,6 @@ export default function CommitsView({
   const nav = useNavigate();
   const { ready, status, err } = useLoadedRef(cfg, store, current);
   const [commits, setCommits] = useState<CommitMeta[] | null>(null);
-  const short = shortRef(current.ref_name);
 
   useEffect(() => {
     if (!ready) return;
@@ -34,18 +34,7 @@ export default function CommitsView({
   return (
     <div>
       <div className="toolbar">
-        <select
-          name="ref"
-          value={short}
-          onChange={(e) => nav(`${base}/commits/${encodeURIComponent(e.target.value)}${search}`)}
-          aria-label="branch or tag"
-        >
-          {refs.map((r) => (
-            <option key={r.ref_name} value={shortRef(r.ref_name)}>
-              {r.ref_name.startsWith("refs/tags/") ? `⌂ ${shortRef(r.ref_name)}` : shortRef(r.ref_name)}
-            </option>
-          ))}
-        </select>
+        <RefSelect refs={refs} value={current.ref_name} onChange={(ref) => nav(`${base}/commits/${encodeURIComponent(ref)}${search}`)} />
       </div>
       {err && <div className="error" role="alert">{err}</div>}
       {!commits && !err && (
