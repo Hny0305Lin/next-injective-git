@@ -1,0 +1,16 @@
+# AGENTS.md — 根目录速查（Agent 必读）
+
+**开始工作前先读 [CLAUDE.md](CLAUDE.md)。项目规则以该文件为准。**
+
+## 文档站速查
+
+- 主仓库 `next-injective-git` 维护产品代码和项目规范。
+- 文档站仓库 [next-injective-git-docs](https://github.com/Hny0305Lin/next-injective-git-docs)
+  位于 `D:\inj\next-injective-git-docs`。英文内容在 `docs/`，中文翻译和站点工具链
+  在 `docs-site/`。编辑前读该仓库的 `docs/AGENTS.md`。
+- 在文档站仓库根目录运行 `npm --prefix docs-site run build` 验证双语构建。
+  发布时检查两边的 `git status --short`，核对差异，只暂存本次改动。
+  文档站仓库的 `main` 是站点发布分支。
+- 文档规则见 [CLAUDE.md 的 Documentation System](CLAUDE.md#documentation-system)。
+  文档站仓库的 `docs-site/MAINTENANCE-PROMPT.md` 和 `docs-site/DEPLOYMENT.md`
+  分别提供维护流程和部署指引。

@@ -1,0 +1,221 @@
+import { DatabaseSync } from 'node:sqlite';
+import { recoverMessageAddress } from 'viem';
+import { randomUUID } from 'node:crypto';
+import { denomination, matchesPayment, paymentMessage, validatePaymentConfig, validateAttestation } from './cypheros.mjs';
+import { profileEnvelopeMessage } from './paid-profile.mjs';
+
+const receiptFields = ['orderId', 'buyer', 'recipient', 'asset', 'amount', 'digest', 'network', 'pool',
+  'reference', 'commitment'];
+export const receiptMessage = (receipt) =>
+  JSON.stringify(['igit-v5-simulated-payment', ...receiptFields.map((field) => receipt[field])]);
+
+export class Orders {
+  constructor(path, profile, offer, verifier, payment, paidProfile = false, subscription, sponsorship) {
+    this.profile = profile;
+    this.offer = offer;
+    this.verifier = verifier;
+    this.payment = payment && validatePaymentConfig(payment, offer);
+    this.paidProfile = paidProfile;
+    this.subscription = subscription;
+    this.sponsorship = sponsorship;
+    this.db = new DatabaseSync(path);
+    this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON');
+    this.db.exec([
+      'CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, buyer TEXT, resource TEXT, digest TEXT,',
+      ' recipient TEXT, asset TEXT, amount TEXT, network TEXT, pool TEXT, reference TEXT UNIQUE);',
+      'CREATE TABLE IF NOT EXISTS redemptions (payment TEXT PRIMARY KEY, orderId TEXT UNIQUE REFERENCES orders(id),',
+      ' grantId TEXT UNIQUE, evidence TEXT);',
+      'CREATE TABLE IF NOT EXISTS profile_order_keys (orderId TEXT PRIMARY KEY REFERENCES orders(id),',
+      ' publicKey TEXT NOT NULL, proof TEXT NOT NULL, envelope TEXT);',
+      'CREATE TABLE IF NOT EXISTS subscription_terms (orderId TEXT PRIMARY KEY REFERENCES orders(id), expires INTEGER NOT NULL);',
+      "CREATE UNIQUE INDEX IF NOT EXISTS cypheros_recipient ON orders(network, pool, recipient) WHERE network = '1439';",
+    ].join(' '));
+  }
+
+  orderFields(buyer, resource, sponsorAmount) {
+    if (!this.payment) {
+      return { buyer, ...this.offer, network: String(this.profile.chainId), pool: this.profile.directory };
+    }
+    const { network, pool, asset, amount, recipients } = this.payment;
+    const assigned = this.db.prepare('SELECT recipient FROM orders WHERE network = ? AND pool = ?');
+    const used = new Set(assigned.all(network, pool).map(({ recipient }) => recipient));
+    const recipient = recipients.find((candidate) => !used.has(candidate));
+    if (!recipient) throw new Error('No testnet receiving addresses available / 测试网收款地址已用完');
+    return { buyer, resource, digest: this.offer.digest, network, pool, asset, amount: sponsorAmount ?? amount, recipient };
+  }
+
+  createSponsorship(buyer, resource, amount) {
+    if (!this.sponsorship || resource !== this.offer.resource ||
+        !matchesPayment({ ...this.payment, amount }, this.payment, true)) throw new Error('Invalid sponsorship amount or resource');
+    return this.transaction(() => ({
+      ...this.insert(this.orderFields(buyer, resource, amount)), ...denomination(this.payment),
+    }));
+  }
+
+  sponsorships(buyer, resource) {
+    return this.db.prepare([
+      'SELECT orders.*, redemptions.grantId FROM orders',
+      'LEFT JOIN redemptions ON redemptions.orderId = orders.id',
+      'WHERE buyer = ? AND resource = ? AND digest = ? ORDER BY orders.rowid DESC',
+    ].join(' ')).all(buyer, resource, this.offer.digest).map(order => ({ ...order, ...denomination(this.payment) }));
+  }
+
+  create(buyer, resource, reader) {
+    if (resource !== this.offer?.resource) throw new Error('Unknown offer');
+    return this.transaction(() => {
+      const details = this.payment ? denomination(this.payment) : {};
+      if (!this.paidProfile && !this.subscription) return { ...this.insert(this.orderFields(buyer, resource)), ...details };
+      const existing = this.db.prepare([
+        'SELECT orders.*, profile_order_keys.proof FROM orders JOIN profile_order_keys ON orderId = orders.id',
+        'WHERE buyer = ? AND resource = ? AND digest = ? AND publicKey = ?',
+        this.subscription ? 'AND orders.id NOT IN (SELECT orderId FROM redemptions)' : '',
+        'LIMIT 1',
+      ].join(' ')).get(buyer, resource, this.offer.digest, reader.publicKey);
+      if (existing) {
+        const { proof, ...order } = existing;
+        return { ...order, ...details, publicKey: reader.publicKey, proof: JSON.parse(proof) };
+      }
+      const order = this.insert(this.orderFields(buyer, resource));
+      this.db.prepare('INSERT INTO profile_order_keys (orderId, publicKey, proof) VALUES (?, ?, ?)')
+        .run(order.id, reader.publicKey, JSON.stringify(reader.proof));
+      return { ...order, ...details, ...reader };
+    });
+  }
+
+  insert(fields) {
+    const order = { id: randomUUID(), ...fields, reference: randomUUID() };
+    this.db.prepare('INSERT INTO orders VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(order.id, order.buyer, order.resource, order.digest, order.recipient, order.asset, order.amount,
+        order.network, order.pool, order.reference);
+    return order;
+  }
+
+  async redeem(receipt, signature, beforeIssue = () => {}, fulfillment) {
+    if (this.payment) throw new Error('Simulated receipts are disabled for this profile');
+    if (receiptFields.some((field) => typeof receipt?.[field] !== 'string') || !/^[0-9a-f]{64}$/.test(receipt.commitment)) {
+      throw new Error('Malformed simulated receipt');
+    }
+    const verifiedFields = Object.fromEntries(receiptFields.map((field) => [field, receipt[field]]));
+    const message = receiptMessage(verifiedFields);
+    if ((await recoverMessageAddress({ message, signature })).toLowerCase() !== this.verifier) {
+      throw new Error('Invalid simulated receipt signature');
+    }
+    const order = this.db.prepare('SELECT * FROM orders WHERE id = ?').get(verifiedFields.orderId);
+    if (!order || receiptFields.slice(1, -1).some((field) => order[field] !== verifiedFields[field])) {
+      throw new Error('Receipt does not match order');
+    }
+    const envelope = await this.verifyProfileEnvelope(order, fulfillment);
+    return this.settle(order, verifiedFields.commitment, message, beforeIssue, envelope);
+  }
+
+  async redeemCypherOS(receipt, signature, beforeIssue = () => {}, fulfillment) {
+    if (!this.payment) throw new Error('CypherOS payments are disabled for this profile');
+    validateAttestation(receipt);
+    const message = paymentMessage(this.profile, receipt);
+    if ((await recoverMessageAddress({ message, signature })).toLowerCase() !== this.payment.issuer) {
+      throw new Error('Invalid CypherOS attestation signature');
+    }
+    const order = this.db.prepare('SELECT * FROM orders WHERE id = ?').get(receipt.orderId);
+    const boundFields = ['buyer', 'resource', 'digest', 'recipient', 'network', 'pool', 'asset', 'amount', 'reference'];
+    if (!order || boundFields.some((field) => order[field] !== receipt[field]) ||
+        order.resource !== this.offer.resource || order.digest !== this.offer.digest ||
+        !matchesPayment(receipt, this.payment, Boolean(this.sponsorship)) ||
+        !this.payment.recipients.includes(order.recipient) ||
+        BigInt(receipt.block) < BigInt(this.payment.firstBlock)) {
+      throw new Error('CypherOS attestation does not match order');
+    }
+    const envelope = await this.verifyProfileEnvelope(order, fulfillment);
+    return this.settle(order, receipt.commitment, JSON.stringify({ receipt, signature, message }), beforeIssue, envelope);
+  }
+
+  async verifyProfileEnvelope(order, fulfillment) {
+    if (!this.paidProfile) return;
+    const reader = this.db.prepare('SELECT publicKey FROM profile_order_keys WHERE orderId = ?').get(order.id);
+    const { envelope, signature } = fulfillment ?? {};
+    if (!reader || order.resource !== this.offer.resource || order.digest !== this.offer.digest ||
+        typeof envelope !== 'string' || !/^[A-Za-z0-9_-]{512}$/.test(envelope) ||
+        typeof signature !== 'string' ||
+        (await recoverMessageAddress({
+          message: profileEnvelopeMessage(this.profile, order, reader.publicKey, envelope), signature,
+        })).toLowerCase() !== this.profile.publisher) {
+      throw new Error('Missing or invalid paid profile key envelope');
+    }
+    return envelope;
+  }
+
+  settle(order, commitment, evidence, beforeIssue, envelope) {
+    const payment = [order.network, order.pool, commitment].join('/');
+    return this.transaction(() => {
+      const existing = this.db.prepare('SELECT * FROM redemptions WHERE payment = ? OR orderId = ?').all(payment, order.id);
+      if (existing.length) {
+        if (existing.length !== 1 || existing[0].payment !== payment || existing[0].orderId !== order.id) {
+          throw new Error('Payment or order already used');
+        }
+        return { grantId: existing[0].grantId };
+      }
+      const grantId = randomUUID();
+      this.db.prepare('INSERT INTO redemptions VALUES (?, ?, ?, ?)').run(payment, order.id, grantId, evidence);
+      if (envelope) this.db.prepare('UPDATE profile_order_keys SET envelope = ? WHERE orderId = ?').run(envelope, order.id);
+      if (this.subscription) {
+        const publicKey = this.db.prepare('SELECT publicKey FROM profile_order_keys WHERE orderId = ?').get(order.id)?.publicKey;
+        if (!publicKey || order.resource !== this.offer.resource || order.digest !== this.offer.digest) throw new Error('Invalid subscription order');
+        const expires = Math.max(Date.now(), this.subscriptionExpiry(order.buyer, publicKey) ?? 0) + this.subscription.durationMs;
+        this.db.prepare('INSERT INTO subscription_terms VALUES (?, ?)').run(order.id, expires);
+      }
+      beforeIssue();
+      return { grantId };
+    });
+  }
+
+  transaction(operation) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = operation();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  hasAccess(wallet, resource, digest) {
+    if (this.sponsorship) return false;
+    return Boolean(this.db.prepare([
+      'SELECT 1 FROM redemptions JOIN orders ON orders.id = redemptions.orderId',
+      'WHERE orders.buyer = ? AND orders.resource = ? AND orders.digest = ?',
+    ].join(' ')).get(wallet, resource, digest));
+  }
+
+  profileEnvelope(wallet, resource, digest, publicKey) {
+    return this.db.prepare([
+      'SELECT envelope FROM profile_order_keys JOIN orders ON orders.id = profile_order_keys.orderId',
+      'JOIN redemptions ON orders.id = redemptions.orderId',
+      'WHERE buyer = ? AND resource = ? AND digest = ? AND publicKey = ? AND envelope IS NOT NULL',
+    ].join(' ')).get(wallet, resource, digest, publicKey)?.envelope;
+  }
+
+  subscriptionExpiry(wallet, publicKey) {
+    return this.db.prepare([
+      'SELECT MAX(expires) AS expires FROM subscription_terms JOIN orders ON orders.id = subscription_terms.orderId',
+      'JOIN profile_order_keys ON orders.id = profile_order_keys.orderId',
+      'WHERE buyer = ? AND resource = ? AND digest = ? AND publicKey = ?',
+    ].join(' ')).get(wallet, this.offer.resource, this.offer.digest, publicKey)?.expires;
+  }
+
+  subscriptionReaders() {
+    const readers = this.db.prepare([
+      'SELECT orders.id, orders.buyer AS wallet, profile_order_keys.publicKey, profile_order_keys.proof, subscription_terms.expires',
+      'FROM orders JOIN profile_order_keys ON orders.id = profile_order_keys.orderId',
+      'JOIN subscription_terms ON orders.id = subscription_terms.orderId',
+      'WHERE orders.resource = ? AND orders.digest = ? AND expires > ? ORDER BY expires DESC',
+    ].join(' ')).all(this.offer.resource, this.offer.digest, Date.now()).map(({ proof, ...reader }) => ({ ...reader, proof: JSON.parse(proof) }));
+    const seen = new Set();
+    return readers.filter(({ wallet, publicKey }) => {
+      const key = wallet + '/' + publicKey;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+}

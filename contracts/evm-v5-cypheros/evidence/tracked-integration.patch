@@ -1,0 +1,431 @@
+diff --git a/.gitignore b/.gitignore
+index 70cf38c..ef77689 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -75,3 +75,6 @@ docs-site/
+ 
+ # Archify
+ .archify/
++
++# Local build products
++/out/
+diff --git a/cli/cmd/git-remote-igit/main.go b/cli/cmd/git-remote-igit/main.go
+index 12e8442..f24fe32 100644
+--- a/cli/cmd/git-remote-igit/main.go
++++ b/cli/cmd/git-remote-igit/main.go
+@@ -20,6 +20,7 @@ import (
+ 	"github.com/Hny0305Lin/next-injective-git/cli/internal/remote"
+ 	"github.com/Hny0305Lin/next-injective-git/cli/internal/replication"
+ 	"github.com/Hny0305Lin/next-injective-git/cli/internal/storageconfig"
++	"github.com/Hny0305Lin/next-injective-git/cli/internal/suitev5"
+ )
+ 
+ func main() {
+@@ -40,6 +41,9 @@ func run() error {
+ 	if len(os.Args) < 3 {
+ 		return i18n.Errorf("usage: git-remote-igit <remote-name> <url>", "用法：git-remote-igit <remote-name> <url>")
+ 	}
++	if handled, err := suitev5.Remote(context.Background(), os.Args[2], os.Stdin, os.Stdout); handled {
++		return err
++	}
+ 	repoURL, err := remote.ParseURL(os.Args[2])
+ 	if err != nil {
+ 		return err
+diff --git a/cli/cmd/igit/main.go b/cli/cmd/igit/main.go
+index c024791..c77b17c 100644
+--- a/cli/cmd/igit/main.go
++++ b/cli/cmd/igit/main.go
+@@ -20,6 +20,7 @@ import (
+ 	"github.com/Hny0305Lin/next-injective-git/cli/internal/config"
+ 	"github.com/Hny0305Lin/next-injective-git/cli/internal/i18n"
+ 	"github.com/Hny0305Lin/next-injective-git/cli/internal/ipfs"
++	"github.com/Hny0305Lin/next-injective-git/cli/internal/suitev5"
+ )
+ 
+ const usageEnglish = `igit - Next Injective Git (Injective + IPFS)
+@@ -246,6 +247,9 @@ func main() {
+ }
+ 
+ func run(args []string) error {
++	if len(args) > 0 && args[0] == "v5" {
++		return suitev5.Command(context.Background(), args[1:], os.Stdout)
++	}
+ 	if len(args) > 0 && args[0] == "storage" {
+ 		return cmdStorage(args[1:])
+ 	}
+diff --git a/cli/internal/chain/evm_keystore.go b/cli/internal/chain/evm_keystore.go
+index 614ec83..24183d1 100644
+--- a/cli/internal/chain/evm_keystore.go
++++ b/cli/internal/chain/evm_keystore.go
+@@ -15,6 +15,7 @@ import (
+ 
+ 	"github.com/Hny0305Lin/next-injective-git/cli/internal/config"
+ 	"github.com/Hny0305Lin/next-injective-git/cli/internal/fileprotection"
++	"github.com/ethereum/go-ethereum/accounts"
+ 	"github.com/ethereum/go-ethereum/accounts/keystore"
+ 	"github.com/ethereum/go-ethereum/common"
+ 	"github.com/ethereum/go-ethereum/core/types"
+@@ -442,41 +443,72 @@ func (s *EVMKeystoreSigner) OwnerAddress() (string, error) {
+ 	return userAddressFromEVM("0x" + hexAddress)
+ }
+ 
+-func (s *EVMKeystoreSigner) SignTransaction(ctx context.Context, tx EVMTransaction) (string, error) {
++func (s *EVMKeystoreSigner) unlock(ctx context.Context) (*ecdsa.PrivateKey, error) {
+ 	if ctx == nil {
+ 		ctx = context.Background()
+ 	}
+ 	select {
+ 	case <-ctx.Done():
+-		return "", ctx.Err()
++		return nil, ctx.Err()
+ 	default:
+ 	}
+ 	path, err := s.keyPath()
+ 	if err != nil {
+-		return "", err
++		return nil, err
+ 	}
+ 	expectedAddress, err := indexedEVMAddress(path)
+ 	if err != nil {
+-		return "", err
++		return nil, err
+ 	}
+ 	password, err := readEVMKeystorePassword("EVM keystore password: ")
+ 	if err != nil {
+-		return "", err
++		return nil, err
+ 	}
++	defer clearSecret(password)
+ 	data, err := os.ReadFile(path)
+ 	if err != nil {
+-		return "", fmt.Errorf("read EVM keystore: %w", err)
++		return nil, fmt.Errorf("read EVM keystore: %w", err)
+ 	}
+ 	key, err := keystore.DecryptKey(data, string(password))
+ 	if err != nil {
+-		return "", fmt.Errorf("decrypt EVM keystore: %w", err)
++		return nil, fmt.Errorf("decrypt EVM keystore: %w", err)
+ 	}
+ 	if key.PrivateKey == nil {
+-		return "", fmt.Errorf("EVM keystore has no private key")
++		return nil, fmt.Errorf("EVM keystore has no private key")
+ 	}
+ 	derivedAddress := strings.TrimPrefix(strings.ToLower(evmKeyAddress(key.PrivateKey).Hex()), "0x")
+ 	if derivedAddress != expectedAddress {
+-		return "", fmt.Errorf("EVM keystore private key does not match its address metadata")
++		return nil, fmt.Errorf("EVM keystore private key does not match its address metadata")
++	}
++	return key.PrivateKey, nil
++}
++
++func (s *EVMKeystoreSigner) EVMAddress() (common.Address, error) {
++	path, err := s.keyPath()
++	if err != nil {
++		return common.Address{}, err
++	}
++	address, err := indexedEVMAddress(path)
++	return common.HexToAddress(address), err
++}
++
++func (s *EVMKeystoreSigner) SignMessage(ctx context.Context, message string) (string, error) {
++	key, err := s.unlock(ctx)
++	if err != nil {
++		return "", err
++	}
++	signature, err := ethcrypto.Sign(accounts.TextHash([]byte(message)), key)
++	if err != nil {
++		return "", err
++	}
++	signature[64] += 27
++	return "0x" + fmt.Sprintf("%x", signature), nil
++}
++
++func (s *EVMKeystoreSigner) SignTransaction(ctx context.Context, tx EVMTransaction) (string, error) {
++	key, err := s.unlock(ctx)
++	if err != nil {
++		return "", err
+ 	}
+ 	var to *common.Address
+ 	if strings.TrimSpace(tx.To) != "" {
+@@ -515,7 +547,7 @@ func (s *EVMKeystoreSigner) SignTransaction(ctx context.Context, tx EVMTransacti
+ 		GasPrice: new(big.Int).SetUint64(gasPrice),
+ 		Data:     dataBytes,
+ 	})
+-	signed, err := types.SignTx(unsigned, types.LatestSignerForChainID(new(big.Int).SetUint64(tx.ChainID)), key.PrivateKey)
++	signed, err := types.SignTx(unsigned, types.LatestSignerForChainID(new(big.Int).SetUint64(tx.ChainID)), key)
+ 	if err != nil {
+ 		return "", fmt.Errorf("sign EVM transaction: %w", err)
+ 	}
+diff --git a/cli/internal/gitio/gitio.go b/cli/internal/gitio/gitio.go
+index deb3baa..fc177cc 100644
+--- a/cli/internal/gitio/gitio.go
++++ b/cli/internal/gitio/gitio.go
+@@ -16,7 +16,8 @@ import (
+ 
+ // Repo wraps a local git directory (the GIT_DIR the helper operates on).
+ type Repo struct {
+-	GitDir string
++	GitDir   string
++	Isolated bool // ignore Git object-store paths inherited by a remote helper
+ }
+ 
+ // FromEnv resolves GIT_DIR from the environment (set by git for remote
+diff --git a/cli/internal/gitio/verified.go b/cli/internal/gitio/verified.go
+index bc6419e..82e0806 100644
+--- a/cli/internal/gitio/verified.go
++++ b/cli/internal/gitio/verified.go
+@@ -15,10 +15,27 @@ import (
+ 
+ func (r *Repo) contextCommand(ctx context.Context, args ...string) *exec.Cmd {
+ 	cmd := exec.CommandContext(ctx, "git", args...)
+-	cmd.Env = append(os.Environ(), "GIT_DIR="+r.GitDir, "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1")
++	env := os.Environ()
++	if r.Isolated {
++		env = IsolatedEnv()
++	}
++	cmd.Env = append(env, "GIT_DIR="+r.GitDir, "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1")
+ 	return cmd
+ }
+ 
++func IsolatedEnv() []string {
++	env := []string{}
++	for _, value := range os.Environ() {
++		name, _, _ := strings.Cut(value, "=")
++		switch strings.ToUpper(name) {
++		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_INDEX_FILE", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM":
++		default:
++			env = append(env, value)
++		}
++	}
++	return append(env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
++}
++
+ var sha1OID = regexp.MustCompile("^[0-9a-f]{40}$")
+ 
+ func (r *Repo) requireSHA1Repo(ctx context.Context) error {
+diff --git a/contracts/evm-v4-byos/test/SuiteArchitecture.t.sol b/contracts/evm-v4-byos/test/SuiteArchitecture.t.sol
+index 2c99429..1fbf8a0 100644
+--- a/contracts/evm-v4-byos/test/SuiteArchitecture.t.sol
++++ b/contracts/evm-v4-byos/test/SuiteArchitecture.t.sol
+@@ -1434,20 +1434,21 @@ contract SuccessorRefCommitmentTest is SuiteArchitectureTestBase {
+         vm.prank(ALICE);
+         bytes32 repoId = core.createRepository("validation", "", "main");
+         string memory commit = "0123456789abcdef0123456789abcdef01234567";
++        uint96 maxSize = core.MANIFEST_MAX_SIZE();
+ 
+         vm.expectRevert(abi.encodeWithSelector(RepositoryCore.InvalidManifestDigest.selector, bytes32(0)));
+         vm.prank(ALICE);
+         core.updateRef(repoId, "refs/heads/main", commit, bytes32(0), 778, _locator512(1), 0, bytes32(0), false);
+ 
+-        vm.expectRevert(abi.encodeWithSelector(RepositoryCore.InvalidManifestSize.selector, 0, core.MANIFEST_MAX_SIZE()));
++        vm.expectRevert(abi.encodeWithSelector(RepositoryCore.InvalidManifestSize.selector, 0, maxSize));
+         vm.prank(ALICE);
+         core.updateRef(repoId, "refs/heads/main", commit, _digest(1), 0, _locator512(1), 0, bytes32(0), false);
+ 
+         vm.expectRevert(
+-            abi.encodeWithSelector(RepositoryCore.InvalidManifestSize.selector, core.MANIFEST_MAX_SIZE() + 1, core.MANIFEST_MAX_SIZE())
++            abi.encodeWithSelector(RepositoryCore.InvalidManifestSize.selector, maxSize + 1, maxSize)
+         );
+         vm.prank(ALICE);
+-        core.updateRef(repoId, "refs/heads/main", commit, _digest(1), core.MANIFEST_MAX_SIZE() + 1, _locator512(1), 0, bytes32(0), false);
++        core.updateRef(repoId, "refs/heads/main", commit, _digest(1), maxSize + 1, _locator512(1), 0, bytes32(0), false);
+ 
+         vm.expectRevert(abi.encodeWithSelector(RepositoryCore.InvalidBootstrapLocator.selector, "http://insecure.example.com/m.json"));
+         vm.prank(ALICE);
+diff --git a/web/package-lock.json b/web/package-lock.json
+index ea7b89a..124cfee 100644
+--- a/web/package-lock.json
++++ b/web/package-lock.json
+@@ -44,7 +44,9 @@
+         "@types/react": "^18.3.10",
+         "@types/react-dom": "^18.3.0",
+         "@vitejs/plugin-react": "^4.3.2",
++        "@zk-kit/baby-jubjub": "1.0.3",
+         "playwright": "^1.62.1",
++        "poseidon-lite": "0.3.0",
+         "tsx": "^4.20.5",
+         "typescript": "^5.6.2",
+         "vite": "^5.4.8"
+@@ -5764,6 +5766,26 @@
+         "tslib": "1.14.1"
+       }
+     },
++    "node_modules/@zk-kit/baby-jubjub": {
++      "version": "1.0.3",
++      "resolved": "https://registry.npmmirror.com/@zk-kit/baby-jubjub/-/baby-jubjub-1.0.3.tgz",
++      "integrity": "sha512-Wl+QfV6XGOMk1yU2JTqHXeKWfJVXp83is0+dtqfj9wx4wsAPpb+qzYvwAxW5PBx5/Nu71Bh7jp/5vM+6QgHSwA==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@zk-kit/utils": "1.2.1"
++      }
++    },
++    "node_modules/@zk-kit/utils": {
++      "version": "1.2.1",
++      "resolved": "https://registry.npmmirror.com/@zk-kit/utils/-/utils-1.2.1.tgz",
++      "integrity": "sha512-H2nTsyWdicVOyvqC5AjgU7tsTgmR6PDrruFJNmlmdhKp7RxEia/E1B1swMZjaasYa2QMp4Zc6oB7cWchty7B2Q==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "buffer": "^6.0.3"
++      }
++    },
+     "node_modules/abitype": {
+       "version": "1.0.6",
+       "resolved": "https://registry.npmmirror.com/abitype/-/abitype-1.0.6.tgz",
+@@ -9541,6 +9563,13 @@
+         "node": ">= 0.4"
+       }
+     },
++    "node_modules/poseidon-lite": {
++      "version": "0.3.0",
++      "resolved": "https://registry.npmmirror.com/poseidon-lite/-/poseidon-lite-0.3.0.tgz",
++      "integrity": "sha512-ilJj4MIve4uBEG7SrtPqUUNkvpJ/pLVbndxa0WvebcQqeIhe+h72JR4g0EvwchUzm9sOQDlOjiDNmRAgxNZl4A==",
++      "dev": true,
++      "license": "MIT"
++    },
+     "node_modules/postcss": {
+       "version": "8.5.26",
+       "resolved": "https://registry.npmmirror.com/postcss/-/postcss-8.5.26.tgz",
+diff --git a/web/package.json b/web/package.json
+index a21385d..2f11d8a 100644
+--- a/web/package.json
++++ b/web/package.json
+@@ -54,7 +54,9 @@
+     "@types/react": "^18.3.10",
+     "@types/react-dom": "^18.3.0",
+     "@vitejs/plugin-react": "^4.3.2",
++    "@zk-kit/baby-jubjub": "1.0.3",
+     "playwright": "^1.62.1",
++    "poseidon-lite": "0.3.0",
+     "tsx": "^4.20.5",
+     "typescript": "^5.6.2",
+     "vite": "^5.4.8"
+diff --git a/web/src/lib/suite-compat.ts b/web/src/lib/suite-compat.ts
+index 26e762c..0d83229 100644
+--- a/web/src/lib/suite-compat.ts
++++ b/web/src/lib/suite-compat.ts
+@@ -15,21 +15,21 @@
+ // │          │   string[]          │ (hardened reader)    │ gitstore.ts loadRef    │
+ // │ v4       │ manifestDigest+     │ BYOS (aws-s3/r2)     │ registry.ts (successor)│
+ // │          │   size+locator      │   verified manifest  │ gitstore.ts verified   │
+-// │ v5+      │ unknown             │ unknown              │ attempt v4 ABI, warn   │
++// │ v5       │ private experiment  │ isolated client     │ no legacy fallback    │
++// │ v6+      │ unknown             │ unknown              │ attempt v4 ABI, warn   │
+ // └──────────┴─────────────────────┴──────────────────────┴────────────────────────┘
+ //
+ // * v2: no suiteVersion=2 EVM suite has been deployed. If one ever surfaces,
+ //   its refs would predate the successor ABI; the IPFS-pack reader (v3 path)
+ //   is the only plausible shape, so it is mapped there as a fallback.
+ //
+-// Adding v5: update the READER_ABI_VERSION table below and add the new
+-// version to KNOWN_VERSIONS. If the ref ABI changed, also add a decoder to
+-// registry.ts and a reader to gitstore.ts; otherwise v4's reader covers it.
++// Suite v5 uses the standalone experimental client.
+ // ── Version constants (single import site for downstream modules) ──
+ 
+ export const V1_ARCHIVE = 1n;      // CosmWasm archive (read-only, separate path)
+ export const V3_IPFS = 3n;
+ export const V4_BYOS = 4n;
++export const V5_PRIVATE = 5n;
+ 
+ // ── Ref ABI shape dispatched by version ──
+ 
+@@ -54,7 +54,7 @@ export function usesByosStorage(version: bigint): boolean {
+ // ── Future-version policy ──
+ 
+ /**
+- * For suite versions the web hasn't been explicitly taught about (v5+),
++ * For suite versions the web hasn't been explicitly taught about (v6+),
+  * attempt to read refs using the latest known ABI (v4). This gives a
+  * forward-compatible "best effort" read: if the ABI hasn't changed,
+  * browsing just works; if it has, the user gets a clear decode error
+@@ -83,6 +83,7 @@ export function isKnownVersion(version: bigint): boolean {
+  * unknown future versions it falls back to the latest known ABI.
+  */
+ export function readerAbiVersion(suiteVersion: bigint): bigint {
++  if (suiteVersion === V5_PRIVATE) throw new Error("Suite v5 requires its standalone experimental client");
+   if (isKnownVersion(suiteVersion)) return suiteVersion;
+   return FALLBACK_READER_VERSION;
+ }
+@@ -94,5 +95,6 @@ export function versionLabel(version: bigint): string {
+   if (version === V1_ARCHIVE) return "Suite v1";
+   if (version === V3_IPFS) return "Suite v3 · IPFS";
+   if (version === V4_BYOS) return "Suite v4 · BYOS";
++  if (version === V5_PRIVATE) return "Suite v5 · Private experiment";
+   return `Suite v${version} (untested)`;
+ }
+diff --git a/web/src/lib/transport.ts b/web/src/lib/transport.ts
+index d56d4c3..b42376f 100644
+--- a/web/src/lib/transport.ts
++++ b/web/src/lib/transport.ts
+@@ -1,3 +1,4 @@
++import { V5_PRIVATE } from "./suite-compat";
+ import {
+   createPublicClient,
+   createWalletClient,
+@@ -162,26 +163,28 @@ async function verifySuiteNow(cfg: AppConfig): Promise<SuiteBinding> {
+   const directoryCode = await rpcRequest<Hex>(cfg, "eth_getCode", [directory, blockTag]);
+   if (directoryCode === "0x") throw new SuiteVerificationError(`SuiteDirectory has no code at ${directory}`);
+ 
+-  const [state, version, configuredChainId, snapshotRoot, coordinator, coordinatorHash, count] = await Promise.all([
++  const [state, version, configuredChainId] = await Promise.all([
+     rawRead(cfg, directory, directoryAbi, "state", [], blockTag),
+     rawRead(cfg, directory, directoryAbi, "suiteVersion", [], blockTag),
+     rawRead(cfg, directory, directoryAbi, "configuredChainId", [], blockTag),
+-    rawRead(cfg, directory, directoryAbi, "snapshotRoot", [], blockTag),
+-    rawRead(cfg, directory, directoryAbi, "bootstrapCoordinator", [], blockTag),
+-    rawRead(cfg, directory, directoryAbi, "bootstrapCoordinatorCodeHash", [], blockTag),
+-    rawRead(cfg, directory, directoryAbi, "registeredModuleCount", [], blockTag),
+   ]);
+   if (Number(state) !== 1) throw new SuiteVerificationError("SuiteDirectory is not active");
+   const suiteVersion = BigInt(version as bigint);
+   if (suiteVersion < 3n) {
+     throw new SuiteVerificationError(`suite version ${String(version)} predates the first EVM suite (v3); no EVM read path exists`);
+   }
+-  // Versions 3+ are accepted. Known versions (3, 4) are fully tested.
+-  // Unknown future versions (5+) pass verification and are readable through
+-  // the latest known ABI fallback — see suite-compat.ts for the dispatch.
++  if (suiteVersion === V5_PRIVATE) {
++    throw new SuiteVerificationError("Suite v5 requires its standalone experimental client");
++  }
+   if (BigInt(configuredChainId as bigint) !== BigInt(cfg.evmChainId)) {
+     throw new SuiteVerificationError("SuiteDirectory configured chain ID does not match the profile");
+   }
++  const [snapshotRoot, coordinator, coordinatorHash, count] = await Promise.all([
++    rawRead(cfg, directory, directoryAbi, "snapshotRoot", [], blockTag),
++    rawRead(cfg, directory, directoryAbi, "bootstrapCoordinator", [], blockTag),
++    rawRead(cfg, directory, directoryAbi, "bootstrapCoordinatorCodeHash", [], blockTag),
++    rawRead(cfg, directory, directoryAbi, "registeredModuleCount", [], blockTag),
++  ]);
+   if (BigInt(count as bigint) !== BigInt(MODULE_KEYS.length)) {
+     throw new SuiteVerificationError(`SuiteDirectory contains ${String(count)} modules; expected ${MODULE_KEYS.length}`);
+   }
+diff --git a/web/test/evm-suite.test.mjs b/web/test/evm-suite.test.mjs
+index 046f851..a959e9f 100644
+--- a/web/test/evm-suite.test.mjs
++++ b/web/test/evm-suite.test.mjs
+@@ -462,6 +462,13 @@ test("Suite verification binds chain, active version, code hashes, and all seven
+   assert.ok(calls.every((request) => request.params[1] === BLOCK_TAG));
+ });
+ 
++test("Suite v5 is rejected before legacy Directory bindings are read", async () => {
++  const fixture = suiteFixture({ suiteVersion: 5n });
++  await withFetch(fixture.fetch, () =>
++    assert.rejects(verifySuite(configured(), true), /Suite v5 requires its standalone experimental client/));
++  assert.equal(fixture.requests.filter((request) => request.method === "eth_call").length, 3);
++});
++
+ test("Suite verification rejects code hash and binding mismatches", async () => {
+   const badHash = suiteFixture({ badCodeHashFor: "badge" });
+   await withFetch(badHash.fetch, () =>
+@@ -1295,7 +1302,8 @@ test("suite-compat maps protocol versions to ref shapes, readers, and BYOS stora
+   assert.equal(isKnownVersion(5n), false);
+   assert.equal(readerAbiVersion(3n), 3n);
+   assert.equal(readerAbiVersion(4n), 4n);
+-  assert.equal(readerAbiVersion(5n), FALLBACK_READER_VERSION);
++  assert.throws(() => readerAbiVersion(5n), /standalone experimental client/);
++  assert.equal(readerAbiVersion(6n), FALLBACK_READER_VERSION);
+   assert.equal(FALLBACK_READER_VERSION, 4n);
+   assert.equal(versionLabel(1n), "Suite v1");
+   assert.equal(versionLabel(3n), "Suite v3 · IPFS");

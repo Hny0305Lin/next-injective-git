@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0a0d13" />
+    <link rel="icon" type="image/webp" sizes="84x84" href="/igit-mark.webp" />
+    <meta name="description" content="igit — decentralized Git hosting. Refs on Injective, packfiles on IPFS, no backend." />
+    <title>igit — Git on Injective</title>
+    <style>html[data-skip-home-prerender] #root[data-prerendered] { display: none }</style>
+    <script>
+      if (location.pathname !== "/") document.documentElement.dataset.skipHomePrerender = "";
+      let savedTheme;
+      try { savedTheme = localStorage.getItem("igit_theme"); } catch {}
+      if (savedTheme === "dark" || (savedTheme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches)) {
+        document.documentElement.classList.add("dark");
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

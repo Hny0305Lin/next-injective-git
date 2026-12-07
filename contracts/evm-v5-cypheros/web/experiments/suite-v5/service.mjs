@@ -1,0 +1,296 @@
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createServer as httpServer } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { build } from 'esbuild';
+import { recoverMessageAddress } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import { decode, encode, hash, keyAlgorithm, readMessage } from './reader.mjs';
+import { Orders } from './orders.mjs';
+import { ownerPath, profileKind } from './paid-profile.mjs';
+import { verifyPlan } from './subscription.mjs';
+import { SubscriptionStore } from './subscription-store.mjs';
+import { Workspace } from './workspace-store.mjs';
+import { verifyWorkspace } from './workspace-crypto.mjs';
+import { matchesPayment } from './cypheros.mjs';
+import { sponsorAction, verifySponsorship } from './sponsorship.mjs';
+
+const address = /^0x[0-9a-f]{40}$/;
+const opaqueID = /^[0-9a-f]{32}$/;
+const nonceTTL = 60_000;
+const linkTTL = 30_000;
+
+function send(res, payload, status = 200, type = 'application/json') {
+  res.writeHead(status, {
+    'Content-Type': type, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(type === 'application/json' ? JSON.stringify(payload) : payload);
+}
+
+async function body(req, maxLength = 8192) {
+  if (req.headers['content-type'] !== 'application/json') throw new Error('Expected JSON request');
+  let length = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    length += chunk.length;
+    if (length > maxLength) throw new Error('Request too large');
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString());
+}
+
+export async function start(directory, config, { web = true, demoWallets = false } = {}) {
+  const { profile, catalog, resources, publicSnapshot, accounts, offer, verifier, payment } = config;
+  const origin = new URL(profile.origin);
+  if (profile.version !== 5 || origin.hostname !== '127.0.0.1' || origin.protocol !== 'http:' ||
+      origin.origin !== profile.origin || !origin.port) throw new Error('Expected isolated Suite v5 loopback profile');
+  const paidProfile = catalog.ownerProfile;
+  const plan = catalog.subscription;
+  const room = catalog.workspace;
+  const sponsorship = catalog.sponsorship;
+  if (sponsorship) {
+    await verifySponsorship(profile, sponsorship);
+    if (plan || room || paidProfile || catalog.release || publicSnapshot || demoWallets || !payment ||
+        sponsorship.resource !== offer?.resource || sponsorship.digest !== offer?.digest ||
+        !matchesPayment(sponsorship, payment) || sponsorship.issuer !== payment.issuer) {
+      throw new Error('Invalid isolated sponsorship profile');
+    }
+  }
+  if (room) {
+    await verifyWorkspace(profile, room);
+    if (plan || paidProfile || payment || demoWallets || catalog.release || publicSnapshot ||
+        room.ownerKey !== accounts[profile.publisher]?.publicKey) throw new Error('Invalid isolated workspace profile');
+  }
+  const ownerRoute = paidProfile && ownerPath(profile.publisher);
+  const sponsorRoute = sponsorship && '/sponsor/' + sponsorship.repository;
+  if (plan) {
+    await verifyPlan(profile, plan);
+    if (paidProfile || catalog.release || publicSnapshot || demoWallets || plan.resource !== offer?.resource ||
+        plan.digest !== offer?.digest || plan.amount !== offer?.amount || (payment && payment.amount !== plan.amount) ||
+        !accounts[profile.publisher]?.publicKey) throw new Error('Invalid isolated subscription profile');
+  }
+  if (paidProfile && (paidProfile.kind !== profileKind || catalog.release || publicSnapshot || demoWallets ||
+      paidProfile.resource !== offer?.resource || offer?.digest !== resources[paidProfile.resource]?.manifest?.sha256)) {
+    throw new Error('Expected a fixed owner profile publication');
+  }
+  if (payment && !plan && !sponsorship && (offer?.digest !== resources[offer?.resource]?.manifest?.sha256 ||
+      (paidProfile ?? catalog.release)?.resource !== offer?.resource || demoWallets)) {
+    throw new Error('CypherOS profile requires a fixed resource and explicit reader authorization');
+  }
+  const demoReaders = new Map();
+  if (web && demoWallets) {
+    if (profile.chainId !== 31337) throw new Error('Demo wallets require the local simulation chain');
+    for (const role of ['invited', 'other']) {
+      const fixture = JSON.parse(readFileSync(join(directory, '..', role + '.json'), 'utf8'));
+      const { identity, profile: walletProfile } = fixture;
+      const wallet = privateKeyToAccount(identity.walletKey).address.toLowerCase();
+      if (wallet === profile.publisher || wallet === verifier || wallet !== identity.address ||
+          Object.keys(profile).some((key) => profile[key] !== walletProfile[key]) ||
+          accounts[wallet]?.publicKey !== identity.publicKey) {
+        throw new Error('Invalid local demo reader fixture: ' + role);
+      }
+      demoReaders.set('/demo-wallets/' + role, fixture);
+    }
+  }
+  const challenges = new Map();
+  const urlKey = randomBytes(32);
+  const orders = new Orders(join(directory, 'orders.sqlite'), profile, offer, verifier, payment, Boolean(paidProfile), plan, sponsorship);
+  const subscriptions = plan && new SubscriptionStore(orders, directory, profile, plan);
+  const workspace = room && new Workspace(join(directory, 'workspace.sqlite'), profile, room.resource, room.ownerKey);
+  const invites = new Set(config.invites.map(({ wallet, resource }) => wallet + '/' + resource));
+  orders.db.exec('CREATE TABLE IF NOT EXISTS invite_changes (wallet TEXT, resource TEXT, granted INTEGER, PRIMARY KEY (wallet, resource))');
+  const changeInvite = orders.db.prepare('INSERT OR REPLACE INTO invite_changes VALUES (?, ?, ?)');
+  const inviteChange = orders.db.prepare('SELECT granted FROM invite_changes WHERE wallet = ? AND resource = ?');
+  const hasInvite = (wallet, resource) =>
+    inviteChange.get(wallet, resource)?.granted ?? invites.has(wallet + '/' + resource);
+  const bundle = web ? (await build({
+    absWorkingDir: import.meta.dirname, entryPoints: [sponsorship ? 'sponsor-page.mjs' : room ? 'workspace-page.mjs' : plan ? 'subscription-page.mjs' : paidProfile ? 'profile-page.mjs' : 'main.mjs'], platform: 'browser', format: 'esm',
+    bundle: true, write: false, minify: true, logLevel: 'silent',
+  })).outputFiles[0].contents : null;
+
+  const mac = (object, expires) => createHmac('sha256', urlKey).update(object + '/' + expires).digest();
+  const link = (object) => {
+    const expires = Date.now() + linkTTL;
+    return profile.origin + '/objects/' + object + '?expires=' + expires + '&token=' + mac(object, expires).toString('hex');
+  };
+
+  const handle = async (req, res) => {
+    const url = new URL(req.url, origin);
+    const { pathname } = url;
+    if (req.headers.host !== origin.host || (req.headers.origin && req.headers.origin !== origin.origin)) {
+      return send(res, { error: 'Invalid origin' }, 403);
+    }
+    if (req.method === 'GET' && pathname === '/profile') {
+      return send(res, payment ? { ...profile, cypherosTestnet: true } : demoReaders.size ? { ...profile, demoWallets: true } : profile);
+    }
+    if (req.method === 'GET' && demoReaders.has(pathname) && req.headers['x-igit-demo'] === '1') {
+      return send(res, demoReaders.get(pathname));
+    }
+    if (req.method === 'GET' && pathname === '/catalog') {
+      return send(res, paidProfile ? { ownerProfile: {
+        kind: profileKind, resource: offer.resource, ownerRoute, amount: payment?.amount ?? offer.amount,
+        manifest: { sha256: offer.digest, size: resources[offer.resource].manifest.size },
+        signature: resources[offer.resource].signature,
+      } } : catalog);
+    }
+    if (req.method === 'GET' && publicSnapshot && pathname === '/public/source.tar') {
+      return send(res, readFileSync(join(directory, publicSnapshot)), 200, 'application/x-tar');
+    }
+    if (req.method === 'GET' && pathname.startsWith('/objects/')) {
+      const object = pathname.slice('/objects/'.length);
+      const expires = Number(url.searchParams.get('expires'));
+      const token = url.searchParams.get('token') ?? '';
+      if (!opaqueID.test(object) || !Number.isSafeInteger(expires) || expires <= Date.now() ||
+          !/^[0-9a-f]{64}$/.test(token) || !timingSafeEqual(Buffer.from(token, 'hex'), mac(object, expires))) {
+        return send(res, { error: 'Invalid or expired object link' }, 403);
+      }
+      return send(res, readFileSync(join(directory, 'objects', object)), 200, 'application/octet-stream');
+    }
+    if (req.method === 'POST' && pathname.startsWith('/api/')) {
+      const input = await body(req, ['/api/subscription-publish', '/api/workspace-submit'].includes(pathname) ? 1024 * 1024 : 8192);
+      if (pathname === '/api/redeem') {
+        return send(res, await orders.redeem(input.receipt, input.signature, undefined, input.fulfillment));
+      }
+      if (pathname === '/api/redeem-cypheros') {
+        return send(res, await orders.redeemCypherOS(input.receipt, input.signature, undefined, input.fulfillment));
+      }
+      const { resource, wallet, publicKey, action = 'read' } = input;
+      const invitation = typeof action === 'string' ? /^(invite|revoke)\/(0x[0-9a-f]{40})$/.exec(action) : null;
+      const [operation, subject] = invitation?.slice(1) ?? [];
+      const subscriptionAction = plan && ['subscription-status', 'subscription-readers', 'subscription-publish', 'subscription-grant'].includes(action);
+      const workspaceAction = room && ['workspace-register', 'workspace-members', 'workspace-member', 'workspace-audience', 'workspace-submit', 'workspace-list'].includes(action);
+      const sponsorOrder = sponsorship && typeof action === 'string' && sponsorAction.exec(action);
+      const sponsorStatus = sponsorship && action === 'sponsor-status';
+      const sponsor = sponsorOrder || sponsorStatus;
+      const adminAction = subscriptionAction && action !== 'subscription-status';
+      if (!opaqueID.test(resource) || !address.test(wallet) || (!['read', 'order'].includes(action) && !invitation && !subscriptionAction && !workspaceAction && !sponsor)) {
+        return send(res, { error: 'Access denied / 访问被拒绝' }, 403);
+      }
+      if (room && (!workspaceAction || resource !== room.resource)) return send(res, { error: 'Access denied' }, 403);
+      if (sponsorship && (!sponsor || resource !== sponsorship.resource)) return send(res, { error: 'Access denied' }, 403);
+      if (pathname === '/api/challenge') {
+        if (typeof publicKey !== 'string' || publicKey.length > 700) throw new Error('Invalid encryption public key');
+        const spki = decode(publicKey);
+        const key = await crypto.subtle.importKey('spki', spki, keyAlgorithm, false, ['encrypt']);
+        if (key.algorithm.modulusLength !== 3072 || encode(spki) !== publicKey) throw new Error('Invalid encryption public key');
+        for (const [nonce, challenge] of challenges) if (challenge.expires <= Date.now()) challenges.delete(nonce);
+        if (challenges.size >= 512) return send(res, { error: 'Too many active challenges' }, 429);
+        const nonce = randomBytes(32).toString('hex');
+        const expires = Date.now() + nonceTTL;
+        challenges.set(nonce, { profile, wallet, resource, publicKey, keyHash: await hash(spki), nonce, expires, action });
+        return send(res, { nonce, expires });
+      }
+      const route = sponsorOrder ? 'sponsor-order' : sponsorStatus || subscriptionAction || workspaceAction ? action :
+        operation || (action === 'read' ? 'access' : 'order');
+      if (pathname !== '/api/' + route) return send(res, { error: 'Unknown action' }, 404);
+      const challenge = challenges.get(input.nonce);
+      challenges.delete(input.nonce);
+      const deny = () => send(res, { error: 'Access denied / 访问被拒绝' }, 403);
+      if (!challenge || challenge.expires <= Date.now() || challenge.wallet !== wallet ||
+          challenge.resource !== resource || challenge.publicKey !== publicKey || challenge.action !== action ||
+          ((!paidProfile && !plan && !room && !sponsorship || adminAction) && publicKey !== accounts[wallet]?.publicKey)) return deny();
+      if ((await recoverMessageAddress({ message: readMessage(challenge), signature: input.signature })).toLowerCase() !== wallet) {
+        return deny();
+      }
+      if (sponsorOrder) return send(res, orders.createSponsorship(wallet, resource, sponsorOrder[1]));
+      if (sponsorStatus) return send(res, { orders: orders.sponsorships(wallet, resource) });
+      if (workspaceAction) {
+        if (action === 'workspace-register') return send(res, workspace.register(wallet, publicKey, {
+          nonce: challenge.nonce, expires: challenge.expires, signature: input.signature,
+        }));
+        if (workspace.actor(wallet)?.publicKey !== publicKey) return deny();
+        if (action === 'workspace-list') return send(res, { records: workspace.list(wallet), member: Boolean(workspace.actor(wallet).member) });
+        if (action === 'workspace-audience') {
+          const { kind, parent } = input.body ?? {};
+          const audience = workspace.audience(wallet, kind, parent).map(({ wallet, publicKey, proof }) => ({
+            wallet, publicKey, proof: proof && JSON.parse(proof),
+          }));
+          return send(res, { audience, revision: workspace.revision() });
+        }
+        if (action === 'workspace-submit') return send(res, await workspace.submit(wallet, input.body));
+        if (wallet !== profile.publisher) return deny();
+        if (action === 'workspace-members') {
+          return send(res, { members: workspace.db.prepare('SELECT wallet, member FROM actors ORDER BY wallet').all() });
+        }
+        const { subject, granted } = input.body ?? {};
+        if (typeof granted !== 'boolean') return deny();
+        return send(res, workspace.setMember(wallet, subject, granted));
+      }
+      if (action === 'order') {
+        if (paidProfile || plan) {
+          if (resource !== offer.resource) return deny();
+          return send(res, orders.create(wallet, resource, { publicKey, proof: {
+            nonce: challenge.nonce, expires: challenge.expires, signature: input.signature,
+          } }));
+        }
+        if (!resources[resource]?.envelopes[wallet]) return deny();
+        return send(res, orders.create(wallet, resource));
+      }
+      if (subscriptionAction) {
+        if (action === 'subscription-status') {
+          if (resource !== plan.resource) return deny();
+          return send(res, subscriptions.state(wallet, publicKey));
+        }
+        if (wallet !== profile.publisher) return deny();
+        if (action === 'subscription-readers' && resource === plan.resource) {
+          return send(res, { current: subscriptions.current(), readers: orders.subscriptionReaders() });
+        }
+        if (action === 'subscription-publish' && resource === plan.resource) {
+          return send(res, await subscriptions.publish(input.body));
+        }
+        if (action === 'subscription-grant') return send(res, await subscriptions.grant(resource, input.body));
+        return deny();
+      }
+      if (operation) {
+        if (paidProfile || plan || wallet !== profile.publisher || !resources[resource]?.envelopes[subject]) return deny();
+        const granted = operation === 'invite';
+        changeInvite.run(subject, resource, Number(granted));
+        return send(res, { granted });
+      }
+      if (plan) {
+        const access = subscriptions.access(resource, wallet, publicKey);
+        if (!access) return deny();
+        const { entry, envelope } = access;
+        const { size, sha256, id } = entry.manifest;
+        return send(res, { manifest: { size, sha256, url: link(id) }, payloadUrl: link(entry.object), signature: entry.signature, envelope });
+      }
+      const entry = resources[resource];
+      if (!entry) return deny();
+      const envelope = paidProfile
+        ? orders.profileEnvelope(wallet, resource, entry.manifest.sha256, publicKey)
+        : entry.envelopes[wallet];
+      if (!envelope || (!paidProfile && !(hasInvite(wallet, resource) ||
+          orders.hasAccess(wallet, resource, entry.manifest.sha256)))) return deny();
+      const { size, sha256, id } = entry.manifest;
+      return send(res, { manifest: { size, sha256, url: link(id) }, payloadUrl: link(entry.object),
+        signature: entry.signature, envelope });
+    }
+    if (bundle && req.method === 'GET' && pathname === (sponsorRoute || (room ? '/workspace/' + room.repository : plan ? '/subscription' : ownerRoute || '/'))) {
+      return send(res, readFileSync(join(import.meta.dirname, sponsorship ? 'sponsor-page.html' : room ? 'workspace-page.html' : plan ? 'subscription-page.html' : paidProfile ? 'profile-page.html' : 'index.html')),
+        200, 'text/html; charset=utf-8');
+    }
+    if (bundle && req.method === 'GET' && pathname === '/main.mjs') {
+      return send(res, bundle, 200, 'text/javascript; charset=utf-8');
+    }
+    return send(res, { error: 'Not found' }, 404);
+  };
+  const server = httpServer((req, res) => {
+    handle(req, res).catch((error) => {
+      if (!res.headersSent) send(res, { error: error.message }, 400);
+      else res.destroy();
+    });
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(Number(origin.port), '127.0.0.1', resolve);
+  });
+  return { orders,
+    close: async () => {
+      await new Promise((resolve) => server.close(resolve));
+
+      orders.db.close();
+      workspace?.db.close();
+    },
+  };
+}

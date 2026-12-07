@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>私密赞赏 · igit</title>
+<style>
+  body { font: 16px/1.6 system-ui, sans-serif; color: #17212b; background: #f4f6f8; margin: 0; }
+  main { max-width: 38rem; padding: 2rem; margin: 4rem auto; background: white; border: 1px solid #d9e0e7; border-radius: 12px; }
+  h1 { margin-top: 0; }
+  label, input { display: block; }
+  input, button { padding: .6rem .8rem; font: inherit; border: 1px solid #8795a2; border-radius: 6px; }
+  button { cursor: pointer; margin: .8rem .4rem .3rem 0; }
+  button[type=submit] { background: #075f57; color: white; border-color: #075f57; }
+  li { margin-bottom: 1rem; overflow-wrap: anywhere; }
+  code { display: block; user-select: all; }
+</style>
+<main>
+  <h1>私密赞赏</h1>
+  <p id="repository"></p>
+  <form id="sponsor-form">
+    <label for="amount">金额（USDC）</label>
+    <input id="amount" inputmode="decimal" required disabled>
+    <button type="submit" id="order" disabled>签名创建订单</button>
+    <button type="button" id="refresh" disabled>查看我的订单</button>
+  </form>
+  <p id="status" role="status"></p>
+  <p id="instructions" hidden>在 <a href="https://testnet.cypheros.injective.tech/" target="_blank" rel="noopener noreferrer">CypherOS 测试网</a>选择 USDC，向订单地址发送对应金额。维护者验款后，刷新订单即可查看核销状态。</p>
+  <ul id="orders"></ul>
+</main>
+<script type="module" src="/main.mjs"></script>
+</html>

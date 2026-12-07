@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>igit · 私密协作</title>
+<style>
+body{font:15px Inter,system-ui,sans-serif;background:#f7f9fc;color:#182c3a}main{max-width:860px;margin:4vh auto;padding:20px}section{background:white;border:1px solid #d7e0e8;border-radius:10px;padding:22px;margin-top:16px}h1{font-size:1.5rem;margin:0}h2{font-size:1.1rem;margin-top:0}label{display:block;margin:12px 0 5px}input:not([type=file]),textarea,select{font:inherit;box-sizing:border-box;width:100%;padding:9px;border:1px solid #ccd5de;border-radius:6px}button{font:inherit;color:white;background:#16566d;border:none;border-radius:6px;padding:9px 13px;margin:8px 6px 0 0;cursor:pointer}button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit}article{border-bottom:1px solid #e2e8f0;padding-block:16px}article h3{margin:0 0 8px}small{color:#546577;overflow-wrap:anywhere}.muted{color:#546577}.mono{font-family:monospace;overflow-wrap:anywhere}#status{min-height:1.2em}
+</style></head><body><main><strong>igit · Suite v5</strong>
+<section><h1 id="title">私密协作</h1><p id="account" class="mono muted">尚未登记钱包</p>
+<button id="generate" disabled>生成并保存读取密钥</button><label for="key">已有读取密钥</label><input type="file" id="key" accept=".json">
+<div><button id="register" disabled>签名登记</button><button id="refresh" disabled>读取协作记录</button></div><pre id="status" role="status"></pre></section>
+<section id="compose" hidden><h2>新建记录</h2><label for="kind">类型</label><select id="kind">
+<option value="disclosure">私密漏洞报告 / 回复</option><option value="issue">私密 Issue / 评论</option><option value="pull-request">私密 PR / 审查意见</option><option value="reward">私密贡献奖励记录</option></select>
+<label for="parent">关联记录 ID（回复）或贡献者钱包（奖励）</label><input id="parent" autocomplete="off">
+<label for="record-title">标题</label><input id="record-title" maxlength="120">
+<label for="record-text">正文</label><textarea id="record-text" rows="5" maxlength="6000"></textarea>
+<div id="reward-fields" hidden><label for="reward-stage">奖励状态</label><select id="reward-stage">
+<option value="award">提出奖励</option><option value="receiving-address">提供私密收款地址</option><option value="payment-reported">登记付款交易</option><option value="received">确认收款</option></select>
+<label for="reward-value" id="reward-label">WINJ 金额（原子单位）</label><input id="reward-value" autocomplete="off">
+</div>
+<button id="submit" disabled>签名并加密提交</button></section>
+<section id="admin" hidden><h2>团队成员</h2><div id="members"></div><label for="subject">已登记的钱包地址</label><input id="subject" autocomplete="off"><button id="invite" disabled>邀请</button><button id="revoke" disabled>撤权</button></section>
+<section id="records" hidden><h2>授权记录</h2><div id="list"></div></section></main><script type="module" src="/main.mjs"></script></body></html>

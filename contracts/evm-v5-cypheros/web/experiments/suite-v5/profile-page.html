@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>igit · 私密个人主页</title>
+  <style>
+    :root { font-family: Inter, system-ui, sans-serif; color: #1e293b; background: #f8fafc; }
+    main { max-width: 36rem; margin: 9vh auto; padding: 1rem; }
+    header { font-weight: 700; font-size: 1.2rem; margin-bottom: 2rem; }
+    section { border: 1px solid #dbe2ea; border-radius: 12px; background: #fff; padding: 1.5rem; }
+    h1 { margin: 0 0 12px; font-size: 1.55rem; }
+    h2 { font-size: 1.25rem; }
+    .mono { font-family: ui-monospace, monospace; font-size: .8rem; overflow-wrap: anywhere; }
+    p { line-height: 1.6; }
+    button, input { font: inherit; }
+    button { background: #164e63; border: 1px solid #164e63; color: white; padding: .65rem 1rem; border-radius: 6px; cursor: pointer; margin: .35rem .25rem .35rem 0; }
+    button:disabled { opacity: .5; cursor: default; }
+    input { max-width: 100%; margin: .5rem 0; }
+    label { display: block; margin-top: 1rem; }
+    a { color: #155e75; }
+    pre { font-family: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #profile-content { margin-top: 1rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>igit</header>
+    <section>
+      <h1>私密个人主页</h1>
+      <p class="mono" id="owner"></p>
+      <p id="price"></p>
+      <p>连接钱包，创建付款订单。到账确认后可读取此版本的个人资料。</p>
+      <button type="button" id="generate" disabled>生成并下载读取密钥</button>
+      <label for="key-file">已有读取密钥</label>
+      <input id="key-file" type="file" accept=".json,application/json">
+      <div>
+        <button type="button" id="order" disabled>创建付款订单</button>
+        <button type="button" id="read" disabled>签名读取主页</button>
+      </div>
+      <pre id="status" role="status" aria-live="polite"></pre>
+      <a id="download" hidden>下载订单</a>
+    </section>
+    <section id="profile-content" hidden>
+      <h2 id="display-name"></h2>
+      <pre id="bio"></pre>
+      <div id="repositories" hidden>
+        <h3>仓库</h3><ul></ul>
+      </div>
+      <div id="badges" hidden>
+        <h3>徽章</h3><ul></ul>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/main.mjs"></script>
+</body>
+</html>

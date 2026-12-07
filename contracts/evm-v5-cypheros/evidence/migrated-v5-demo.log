@@ -1,0 +1,30 @@
+(node:36564) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+▶ isolated Suite v5 acceptance
+  ✔ wallet-bound CLI export, wrong key, signed challenge replay and ciphertext checks (2104.8767ms)
+  ✔ Chromium reads invited Git and denies the second wallet without a wallet file (727.4156ms)
+  ✔ owner revocation persists and rotated version excludes former reader (678.0814ms)
+  ✔ verified simulated receipt issues one durable fixed-release grant (2703.4277ms)
+  ✔ mode 2 source and mode 3 private resources exclude fixture identifiers from public output (20.9787ms)
+✔ isolated Suite v5 acceptance (10388.882ms)
+(node:44604) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ CypherOS order assignment, settlement rollback, and durable fixed Release access (225.402ms)
+✔ mode 1 on Anvil through native Git helper and Web (32670.5709ms)
+(node:44244) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ locked owner route releases encrypted profile after wallet-bound payment (4006.22ms)
+✔ paid owner profile accepts only its finalized-payment attestation and signed envelope (230.4236ms)
+(node:41052) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ private subscription renews its term and grants only current ciphertext (3906.5083ms)
+✔ repository team scopes private discussions, disclosure and reward records (1941.8116ms)
+✔ subscription accepts bound CypherOS attestation and consumes each output once (459.6881ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 33514.0917

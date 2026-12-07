@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>igit Suite v5 本地实验</title>
+  <style>
+    :root { color-scheme: light; font-family: Inter, system-ui, sans-serif; color: #162636; background: #f3f7fa; }
+    main { max-width: 43rem; margin: 5vh auto; padding: 2rem; }
+    h1 { letter-spacing: -.045em; font-size: clamp(2rem, 7vw, 3rem); margin: 0 0 1.5rem; }
+    form { background: white; border: 1px solid #cbd9e3; border-radius: 1rem; padding: 1.5rem; }
+    label { display: block; margin-block: 1rem .4rem; font-weight: 600; }
+    input, select { box-sizing: border-box; width: 100%; font: inherit; padding: .65rem; border: 1px solid #9cadba; border-radius: .4rem; }
+    button { margin: .5rem .4rem .35rem 0; padding: .55rem .85rem; font: inherit; border-radius: .4rem; border: 1px solid #244a65; background: white; color: #153d59; cursor: pointer; }
+    button[value=read] { background: #153d59; color: white; }
+    a { color: #154b73; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body><main>
+  <h1>igit Suite v5 本地实验</h1>
+  <p id="repository"></p>
+  <p id="release"></p>
+  <p id="public-snapshot"><a href="/public/source.tar">下载公开源码快照</a></p>
+  <form>
+    <div id="demo-wallets" hidden>
+      <label for="wallet-choice">测试钱包</label>
+      <select name="wallet-choice" id="wallet-choice">
+        <option value="invited">受邀测试钱包</option>
+        <option value="other">未受邀测试钱包</option>
+        <option value="file">导入测试钱包文件</option>
+      </select>
+    </div>
+    <div id="wallet-file">
+      <label for="wallet">测试钱包文件</label>
+      <input type="file" accept=".json,application/json" name="wallet" id="wallet" required>
+    </div>
+    <label for="resource">资源 ID</label>
+    <input name="resource" id="resource" pattern="[a-f0-9]{32}" required autocomplete="off">
+    <button type="button" id="repo-resource">选择邀请仓库</button>
+    <button type="button" id="release-resource">选择固定 Release</button>
+    <div>
+      <button type="submit" value="read" disabled>读取</button>
+      <button type="submit" value="order" disabled>创建模拟订单</button>
+    </div>
+    <pre role="status" id="result"></pre>
+    <a id="download" hidden>下载</a>
+  </form>
+</main><script type="module" src="/main.mjs"></script></body>
+</html>

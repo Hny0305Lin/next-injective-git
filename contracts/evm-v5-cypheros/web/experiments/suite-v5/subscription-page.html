@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>igit · 私密订阅</title>
+<style>
+body{font:15px Inter,system-ui,sans-serif;background:#f7f9fc;color:#182c3a}main{max-width:640px;margin:6vh auto;padding:24px}section{background:white;border:1px solid #d7e0e8;border-radius:12px;padding:24px;margin-top:16px}h1{font-size:1.7rem;margin-top:0}label{display:block;margin-block:16px 8px}button{font:inherit;color:white;background:#16566d;border:none;border-radius:6px;padding:10px 14px;margin:6px 6px 0 0;cursor:pointer}button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit}#price{font-size:1.15rem;font-weight:600}
+</style></head><body><main><strong>igit · Suite v5</strong><section>
+<h1 id="title">私密订阅</h1><p id="price"></p><p id="state">选择密钥并签名查询订阅状态。</p>
+<button id="generate" disabled>生成并保存读取密钥</button><label for="key">已有读取密钥</label><input type="file" id="key" accept=".json">
+<div><button id="order" disabled>开通 / 续费</button><button id="read" disabled>读取最新更新</button></div><pre id="status" role="status"></pre></section>
+<section id="update" hidden><h2 id="update-title"></h2><pre id="update-text"></pre></section>
+</main><script type="module" src="/main.mjs"></script></body></html>

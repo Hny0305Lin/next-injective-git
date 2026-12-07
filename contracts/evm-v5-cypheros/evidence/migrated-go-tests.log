@@ -1,0 +1,43 @@
+?   	github.com/Hny0305Lin/next-injective-git/cli/cmd/derive-address-demo	[no test files]
+ok  	github.com/Hny0305Lin/next-injective-git/cli/cmd/evm-activate-suite	(cached)
+?   	github.com/Hny0305Lin/next-injective-git/cli/cmd/evm-demo-bootstrap	[no test files]
+?   	github.com/Hny0305Lin/next-injective-git/cli/cmd/evm-demo-deploy-rest	[no test files]
+?   	github.com/Hny0305Lin/next-injective-git/cli/cmd/evm-demo-inspect	[no test files]
+?   	github.com/Hny0305Lin/next-injective-git/cli/cmd/evm-key-import-demo	[no test files]
+?   	github.com/Hny0305Lin/next-injective-git/cli/cmd/evm-successor-deploy	[no test files]
+?   	github.com/Hny0305Lin/next-injective-git/cli/cmd/evm-successor-ops	[no test files]
+ok  	github.com/Hny0305Lin/next-injective-git/cli/cmd/git-remote-igit	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/cmd/igit	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/cmd/igit-deploy-suite	(cached)
+?   	github.com/Hny0305Lin/next-injective-git/cli/cmd/igit-release-profile-check	[no test files]
+ok  	github.com/Hny0305Lin/next-injective-git/cli/cmd/igit-replicationd	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/cmd/igit-storage-canary	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/cmd/igit-suite-migrate	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/cmd/igit-suite-operator	(cached)
+?   	github.com/Hny0305Lin/next-injective-git/cli/cmd/simple-key-import	[no test files]
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/archivev1	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/bootstrap	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/byos	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/chain	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/chain/successor	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/config	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/environment	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/fileprotection	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/gitio	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/i18n	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/ipfs	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/packmanifest	0.157s
+?   	github.com/Hny0305Lin/next-injective-git/cli/internal/packmanifest/cmd/vectors	[no test files]
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/packstore	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/packstore/ipfsstore	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/packstore/s3store	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/remote	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/replication	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/safehttp	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/secrets	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/storageconfig	(cached)
+?   	github.com/Hny0305Lin/next-injective-git/cli/internal/strictjson	[no test files]
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/suitedeploy	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/suitemigration	(cached)
+ok  	github.com/Hny0305Lin/next-injective-git/cli/internal/suitev5	(cached)
+?   	github.com/Hny0305Lin/next-injective-git/cli/internal/tunnel	[no test files]

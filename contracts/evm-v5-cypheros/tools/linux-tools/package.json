@@ -1,0 +1,8 @@
+{
+  "dependencies": {
+    "@esbuild/linux-x64": "^0.28.2",
+    "@foundry-rs/anvil-linux-amd64": "^1.4.4",
+    "@sparticuz/chromium": "^140.0.0",
+    "node-linux-x64": "^24.11.1"
+  }
+}

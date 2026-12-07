@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "@foundry-rs/anvil-win32-amd64": "^1.4.4",
+    "@foundry-rs/forge-win32-amd64": "^1.4.4"
+  }
+}
