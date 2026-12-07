@@ -36,8 +36,8 @@ export const NETWORK_PROFILES: Record<NetworkProfileId, NetworkProfile> = {
     evmChainId: 1439,
     evmRpc: "https://k8s.testnet.json-rpc.injective.network/",
     suiteDirectories: [
-      { name: "EVM V4", address: "0xf987396475d0a4c96b722e993a95d8720a6292ad" },
-      { name: "EVM V2/V3", address: "0xf8844F90887731FFd607E1f59e39a3918F6eAb35" },
+      { name: "Suite v4 · BYOS", address: "0xf987396475d0a4c96b722e993a95d8720a6292ad" },
+      { name: "Suite v3 · IPFS", address: "0xf8844F90887731FFd607E1f59e39a3918F6eAb35" },
     ],
     ipfsGateway: "https://igit-hk.haohanyh.ovh",
     evmExplorer: "https://testnet.blockscout.injective.network",

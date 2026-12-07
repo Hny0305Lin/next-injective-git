@@ -68,6 +68,7 @@ import {
 import { readSuiteVersion, rpcRequest, verifySuite } from "../lib/transport";
 import { BlockSubscriptionManager, type ConnectionState } from "../lib/block-subscription";
 import type { AppConfig } from "../lib/profile";
+import { V3_IPFS, V4_BYOS, versionLabel } from "../lib/suite-compat";
 import type {
   SourceState,
   MonitorSnapshot,
@@ -251,12 +252,12 @@ export default function Monitor() {
       apply({
         evm: {
           state: "not-configured",
-          detail: "Add a verified EVM V2/V3 SuiteDirectory in Settings",
+          detail: "Add a verified SuiteDirectory for Suite v3 in Settings",
           checkedAt,
         },
         evmV4: {
           state: "not-configured",
-          detail: "Add a verified EVM V4 SuiteDirectory in Settings",
+          detail: "Add a verified SuiteDirectory for Suite v4 in Settings",
           checkedAt,
         },
       });
@@ -468,14 +469,14 @@ export default function Monitor() {
       <div className="monitor-source-grid" aria-label="Public data source status">
         <SourceCard
           icon={EthereumMark}
-          title="EVM V2/V3 Suite"
+          title={versionLabel(V3_IPFS)}
           source={snapshot.evm}
           description="Verified Directory trust root"
         >
           <div className="monitor-source-meta">
             <span><Box size={13} /> Latest block <b>{formatBlock(snapshot.latestBlock)}</b></span>
             {snapshot.suiteDirectories.v3 != null && (
-              <a href={`${explorerBase}/address/${snapshot.suiteDirectories.v3}`} target="_blank" rel="noreferrer" title="Open the EVM V2/V3 SuiteDirectory in Blockscout">
+              <a href={`${explorerBase}/address/${snapshot.suiteDirectories.v3}`} target="_blank" rel="noreferrer" title="Open the Suite v3 Directory in Blockscout">
                 <ExternalLink size={13} /> {shortAddress(snapshot.suiteDirectories.v3, 8)}
               </a>
             )}
@@ -484,14 +485,14 @@ export default function Monitor() {
 
         <SourceCard
           icon={Database}
-          title="EVM V4"
+          title={versionLabel(V4_BYOS)}
           source={snapshot.evmV4}
           description={`Successor suite · BYOS storage buckets`}
         >
           <div className="monitor-source-meta">
             <span><HardDrive size={13} /> Pack storage <b>S3 / Cloudflare R2</b></span>
             {snapshot.suiteDirectories.v4 != null && (
-              <a href={`${explorerBase}/address/${snapshot.suiteDirectories.v4}`} target="_blank" rel="noreferrer" title="Open the EVM V4 SuiteDirectory in Blockscout">
+              <a href={`${explorerBase}/address/${snapshot.suiteDirectories.v4}`} target="_blank" rel="noreferrer" title="Open the Suite v4 Directory in Blockscout">
                 <ExternalLink size={13} /> {shortAddress(snapshot.suiteDirectories.v4, 8)}
               </a>
             )}
@@ -550,13 +551,13 @@ export default function Monitor() {
       {/* Only a resolved verification failure warrants this banner. `loading` is
           the first-paint state, and `not-configured` is the expected default for
           every published profile until cutover evidence is approved, so neither
-          should greet a visitor with an alert. The EVM V2/V3 Suite SourceCard above
+          should greet a visitor with an alert. The Suite v3 SourceCard above
           already carries the badge and detail for those two states. */}
       {snapshot.evm.state === "unavailable" && snapshot.evm.checkedAt != null && (
         <Alert variant="destructive" className="monitor-alert">
           <AlertTriangle />
           <div>
-            <AlertTitle>EVM V2/V3 is unavailable</AlertTitle>
+            <AlertTitle>{versionLabel(V3_IPFS)} is unavailable</AlertTitle>
             <AlertDescription>{snapshot.evm.detail}</AlertDescription>
           </div>
         </Alert>
@@ -607,7 +608,7 @@ export default function Monitor() {
                   <CardTitle>Activity pulse</CardTitle>
                   <CardDescription>Decoded EVM actions in the latest observation window.</CardDescription>
                 </div>
-                <CardAction><Badge variant="outline">EVM V2/V3</Badge></CardAction>
+                <CardAction><Badge variant="outline">Suite v3</Badge></CardAction>
               </CardHeader>
               <CardContent>
                 <div className="monitor-bars" aria-label="Activity distribution across the observed block window">
@@ -633,7 +634,7 @@ export default function Monitor() {
                 <CardDescription>Scope and freshness</CardDescription>
               </CardHeader>
               <CardContent className="monitor-summary-list">
-                <div><span><ShieldCheck size={14} /> EVM V2/V3</span><b>{suiteBadge.label}</b></div>
+                <div><span><ShieldCheck size={14} /> Suite v3</span><b>{suiteBadge.label}</b></div>
                 <Separator />
                 <div><span><ArchiveIcon size={14} /> V1 archive</span><b>{v1Badge.label}</b></div>
                 <Separator />
@@ -727,7 +728,7 @@ export default function Monitor() {
             <div>
               <AlertTitle>Legacy CosmWasm V1 is read-only</AlertTitle>
               <AlertDescription>
-                The archive remains available at a session snapshot. Migration to EVM V2 is required and is not available from this page.
+                The archive remains available at a session snapshot. Migration to Suite v3 or later is required and is not available from this page.
               </AlertDescription>
             </div>
           </Alert>

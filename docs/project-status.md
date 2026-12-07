@@ -1,7 +1,7 @@
 # Project status: reconciled evidence entry
 
 Current status (2026-10-05): **Suite v4 (BYOS) delivered.** The successor
-suite (`contracts/evm-v2-successor`, suiteVersion 4) is deployed and active on
+suite (`contracts/evm-v4-byos`, suiteVersion 4) is deployed and active on
 Injective testnet (Directory `0xf987396475d0a4c96b722e993a95d8720a6292ad`,
 evidence `local-only/successor-deploy/deployment5.json`); CLI and Web dispatch
 by on-chain suite version (v3 → IPFS legacy, v4 → verified BYOS path); a real
@@ -225,7 +225,7 @@ The V1 control plane used CosmWasm. It ran natively on Linux, but the Windows su
 ### Core Components
 
 ```
-contracts/evm-v2/          9 non-upgradeable Solidity contracts
+contracts/evm-v3-ipfs/          9 non-upgradeable Solidity contracts
 ├── SuiteDirectory         Directory and configuration coordinator
 ├── BootstrapCoordinator   Ordered batch import and activation
 ├── RepositoryCore         Stable repo IDs, refs, collaborators

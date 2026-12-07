@@ -64,8 +64,8 @@ scope. See [the storage ADR](docs/adr/0002-pluggable-pack-storage.md) and
 
 | Path | Purpose |
 |---|---|
-| `contracts/evm-v2/` | Immutable Solidity Suite v3 (IPFS), checked ABIs/artifacts, and Foundry tests |
-| `contracts/evm-v2-successor/` | Immutable Solidity Suite v4 (BYOS), commitment refs + revision CAS, checked ABIs/artifacts |
+| `contracts/evm-v3-ipfs/` | Immutable Solidity Suite v3 (IPFS), checked ABIs/artifacts, and Foundry tests |
+| `contracts/evm-v4-byos/` | Immutable Solidity Suite v4 (BYOS), commitment refs + revision CAS, checked ABIs/artifacts |
 | `cli/` | `igit`, `git-remote-igit` (v3 IPFS / v4 BYOS dispatch), deployment and offline migration tools |
 | `web/` | React/Vite browser UI using viem for Suite reads and legacy EVM transactions |
 | `scripts/` | Source, release, migration evidence, IPFS replication, and operations gates |
@@ -128,7 +128,7 @@ position (`IGIT_QUIET=1 igit clone <owner>/<repo>`).
 (cd web && npm ci && npm run test:api && npm run typecheck && npm run build)
 
 # Solidity, fixed solc 0.8.24
-npm ci --prefix contracts/evm-v2
+npm ci --prefix contracts/evm-v3-ipfs
 bash scripts/evm-v2-check.sh --required
 
 # Full immutable-Suite source gate
@@ -145,7 +145,7 @@ encrypted testnet keys. It writes `deployment.json` with no-clobber semantics:
 
 ```sh
 (cd cli && go run ./cmd/igit-deploy-suite --check \
-  --artifacts ../contracts/evm-v2/artifacts)
+  --artifacts ../contracts/evm-v3-ipfs/artifacts)
 ```
 
 The broadcast form additionally requires the reviewed source commit, snapshot

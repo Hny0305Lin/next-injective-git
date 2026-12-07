@@ -39,6 +39,7 @@ import {
 } from "../lib/chain";
 import { prepareCosmWasmV1Snapshot } from "../lib/cosmwasm-v1";
 import { BROWSER_GATEWAY_PROBE_SAMPLE_COUNT, probeGatewayFromBrowser } from "../lib/ipfs-probe";
+import { V3_IPFS, V4_BYOS, versionLabel } from "../lib/suite-compat";
 import { useWallet } from "../lib/WalletContext";
 import type {
   IpfsGatewayDefinition,
@@ -422,7 +423,7 @@ function MarqueeGroup({
       <div className="mapmonitor-marquee-item">
         <SourceCard
           icon={Server}
-          title="EVM V2/V3 Suite"
+          title={versionLabel(V3_IPFS)}
           description="Verified Directory trust root"
           source={probe.evm}
         />
@@ -430,7 +431,7 @@ function MarqueeGroup({
       <div className="mapmonitor-marquee-item">
         <SourceCard
           icon={Database}
-          title="EVM V4"
+          title={versionLabel(V4_BYOS)}
           description="Successor suite · BYOS storage buckets"
           source={probe.evmV4}
         />
@@ -857,12 +858,12 @@ export default function MapMonitor() {
       apply({
         evm: {
           state: "not-configured",
-          detail: "Add a verified EVM V2/V3 SuiteDirectory in Settings",
+          detail: "Add a verified SuiteDirectory for Suite v3 in Settings",
           checkedAt,
         },
         evmV4: {
           state: "not-configured",
-          detail: "Add a verified EVM V4 SuiteDirectory in Settings",
+          detail: "Add a verified SuiteDirectory for Suite v4 in Settings",
           checkedAt,
         },
       });

@@ -44,7 +44,7 @@ func TestEmbeddedSuccessorABIsMatchSolidityArtifacts(t *testing.T) {
 	if !ok {
 		t.Fatal("resolve test source path")
 	}
-	artifactDir := filepath.Join(filepath.Dir(currentFile), "..", "..", "..", "..", "contracts", "evm-v2-successor", "abi")
+	artifactDir := filepath.Join(filepath.Dir(currentFile), "..", "..", "..", "..", "contracts", "evm-v4-byos", "abi")
 	embedded := map[string]string{
 		"RepositoryCore.json": repositoryCoreABIJSON,
 		"SuiteDirectory.json": suiteDirectoryABIJSON,
@@ -56,7 +56,7 @@ func TestEmbeddedSuccessorABIsMatchSolidityArtifacts(t *testing.T) {
 				t.Fatalf("read successor Solidity ABI: %v", err)
 			}
 			if strings.TrimSpace(source) != strings.TrimSpace(string(artifact)) {
-				t.Fatalf("embedded successor ABI differs from contracts/evm-v2-successor/abi/%s; rerun the successor ABI gate", name)
+				t.Fatalf("embedded successor ABI differs from contracts/evm-v4-byos/abi/%s; rerun the successor ABI gate", name)
 			}
 		})
 	}

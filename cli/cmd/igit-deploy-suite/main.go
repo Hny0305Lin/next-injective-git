@@ -89,7 +89,7 @@ func runWithServices(ctx context.Context, args []string, stdout, stderr io.Write
 		return 2
 	}
 	if strings.TrimSpace(artifacts) == "" {
-		fmt.Fprintln(stderr, "--artifacts is required and must resolve to the repository contracts/evm-v2/artifacts directory")
+		fmt.Fprintln(stderr, "--artifacts is required and must resolve to the repository contracts/evm-v3-ipfs/artifacts directory")
 		return 2
 	}
 	inspection, err := services.inspect(artifacts)
@@ -247,7 +247,7 @@ func verifyCheckedInSuiteSources(artifactDirectory, sourceCommit string) error {
 		return fmt.Errorf("resolve Git repository root: %w", err)
 	}
 	repositoryRoot := filepath.Clean(strings.TrimSpace(string(repositoryRootRaw)))
-	expectedArtifacts, err := filepath.EvalSymlinks(filepath.Join(repositoryRoot, "contracts", "evm-v2", "artifacts"))
+	expectedArtifacts, err := filepath.EvalSymlinks(filepath.Join(repositoryRoot, "contracts", "evm-v3-ipfs", "artifacts"))
 	if err != nil {
 		return fmt.Errorf("resolve repository artifact directory: %w", err)
 	}
@@ -271,10 +271,10 @@ func verifyCheckedInSuiteSources(artifactDirectory, sourceCommit string) error {
 		return fmt.Errorf("source commit %s does not equal checked-out HEAD %s", sourceCommit, head)
 	}
 	paths := []string{
-		"contracts/evm-v2/src",
-		"contracts/evm-v2/artifacts",
-		"contracts/evm-v2/package.json",
-		"contracts/evm-v2/package-lock.json",
+		"contracts/evm-v3-ipfs/src",
+		"contracts/evm-v3-ipfs/artifacts",
+		"contracts/evm-v3-ipfs/package.json",
+		"contracts/evm-v3-ipfs/package-lock.json",
 		"scripts/evm-suite-solc-check.mjs",
 	}
 	status, err := gitOutput(repositoryRoot, append([]string{"status", "--porcelain", "--untracked-files=all", "--"}, paths...)...)

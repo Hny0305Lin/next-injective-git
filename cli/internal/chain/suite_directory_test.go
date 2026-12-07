@@ -384,7 +384,7 @@ func TestEmbeddedSuiteABIsMatchSolidityArtifacts(t *testing.T) {
 	if !ok {
 		t.Fatal("resolve test source path")
 	}
-	artifactDir := filepath.Join(filepath.Dir(currentFile), "..", "..", "..", "contracts", "evm-v2", "abi")
+	artifactDir := filepath.Join(filepath.Dir(currentFile), "..", "..", "..", "contracts", "evm-v3-ipfs", "abi")
 	embedded := map[string]string{
 		"SuiteDirectory.json":       suiteDirectoryABIJSON,
 		"BootstrapCoordinator.json": bootstrapCoordinatorABIJSON,
@@ -403,7 +403,7 @@ func TestEmbeddedSuiteABIsMatchSolidityArtifacts(t *testing.T) {
 				t.Fatalf("read Solidity ABI: %v", err)
 			}
 			if strings.TrimSpace(source) != strings.TrimSpace(string(artifact)) {
-				t.Fatalf("embedded ABI differs from contracts/evm-v2/abi/%s; run the ABI sync gate", name)
+				t.Fatalf("embedded ABI differs from contracts/evm-v3-ipfs/abi/%s; run the ABI sync gate", name)
 			}
 		})
 	}

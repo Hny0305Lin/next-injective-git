@@ -1,5 +1,5 @@
 import { Archive, Boxes, Database } from "lucide-react";
-import { usesByosStorage } from "../lib/suite-compat";
+import { V3_IPFS, V4_BYOS, usesByosStorage, versionLabel } from "../lib/suite-compat";
 
 export type RepositoryContractKind = "evm-v2" | "cosmwasm-v1";
 
@@ -17,20 +17,19 @@ export function ContractTypeBadge({
     return (
       <span
         className="contract-type-badge contract-evm-v4"
-        title="Injective EVM V4 Suite contract — packfiles resolve from BYOS storage buckets through a verified manifest"
+        title={versionLabel(V4_BYOS)}
       >
         <Database size={11} aria-hidden="true" />
-        EVM V4
-        <em className="byos-tag">BYOS</em>
+        Suite v4
       </span>
     );
   }
   const Icon = legacy ? Archive : Boxes;
-  const label = legacy ? "CosmWasm V1" : "EVM V2 + V3";
+  const label = legacy ? "CosmWasm V1" : "Suite v3";
   return (
     <span
       className={`contract-type-badge ${legacy ? "contract-cosmwasm" : "contract-evm"}`}
-      title={legacy ? "Read-only CosmWasm V1 archive contract" : "Injective EVM V2/V3 Suite contract"}
+      title={legacy ? "Read-only CosmWasm V1 archive contract" : versionLabel(V3_IPFS)}
     >
       <Icon size={11} aria-hidden="true" />
       {label}

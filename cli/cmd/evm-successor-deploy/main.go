@@ -1,5 +1,5 @@
 // Command evm-successor-deploy deploys the storage-neutral successor suite
-// (contracts/evm-v2-successor) to Injective testnet for S06 validation. It
+// (contracts/evm-v4-byos) to Injective testnet for S06 validation. It
 // reuses the same no-clobber deployment evidence flow as igit-deploy-suite but
 // verifies the successor artifact directory and records the working-tree
 // source state (successor sources are not yet committed). Testnet only.
@@ -33,7 +33,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var platformFeeBPS uint
 	flags := flag.NewFlagSet("evm-successor-deploy", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&artifacts, "artifacts", "contracts/evm-v2-successor/artifacts", "checked-in successor artifact directory")
+	flags.StringVar(&artifacts, "artifacts", "contracts/evm-v4-byos/artifacts", "checked-in successor artifact directory")
 	flags.StringVar(&output, "output", "", "exclusive deployment.json evidence path")
 	flags.StringVar(&network, "network", "injective-testnet", "named Injective network profile")
 	flags.StringVar(&rpcOverride, "rpc", "", "operator-only EVM JSON-RPC override")

@@ -11,11 +11,11 @@ publication switch.
 This directory holds the delivered successor suite required by S04
 ([ADR 0004](../../docs/adr/0004-mainnet-storage-neutral-successor-and-byos-scope.md)).
 The legacy v3 sources, ABIs, artifacts and deployment evidence under
-`contracts/evm-v2` are untouched; v3 remains the frozen IPFS protocol and both
+`contracts/evm-v3-ipfs` are untouched; v3 remains the frozen IPFS protocol and both
 suites coexist behind on-chain version dispatch (see
 [suite version compatibility](../../docs/suite-version-compatibility.md)).
 
-## Relationship to contracts/evm-v2
+## Relationship to contracts/evm-v3-ipfs
 
 | File | Relationship |
 |---|---|
@@ -54,8 +54,8 @@ suites coexist behind on-chain version dispatch (see
 ## Gate and artifacts
 
 ```powershell
-npm ci --prefix contracts/evm-v2-successor
-npm run check --prefix contracts/evm-v2-successor
+npm ci --prefix contracts/evm-v4-byos
+npm run check --prefix contracts/evm-v4-byos
 ```
 
 `scripts/evm-successor-solc-check.mjs` compiles with the same locked solc
@@ -84,6 +84,6 @@ the build on drift.
 ## Review decisions already applied (from the approved S04 draft)
 
 suiteVersion = 4 (candidate, confirmed by review); commitSha not in state;
-`contracts/evm-v2-successor/` layout; MANIFEST_MAX_SIZE = 64 KiB;
+`contracts/evm-v4-byos/` layout; MANIFEST_MAX_SIZE = 64 KiB;
 MAX_LOCATOR_LENGTH = 512; tombstone keeps revision and zeroes the commitment;
 fork copies no refs; `force` accepted but never waives CAS.

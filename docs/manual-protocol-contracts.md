@@ -5,7 +5,7 @@ Status: manual chapter. Audience: developers. Last updated: 2026-10-05.
 This chapter is the developer-facing model of the igit control plane: what the
 Suite is, how it is deployed and frozen, what each contract does, how the two
 EVM ref shapes differ, and exactly what a client verifies before it reads or
-writes. Sources: `contracts/evm-v2/` (Suite v3), `contracts/evm-v2-successor/`
+writes. Sources: `contracts/evm-v3-ipfs/` (Suite v3), `contracts/evm-v4-byos/`
 (Suite v4), and the
 [suite version compatibility matrix](suite-version-compatibility.md).
 
@@ -178,7 +178,7 @@ so indexers can restore complete names without guessing.
 
 ### Byte identity between the suites
 
-In `contracts/evm-v2-successor/src`, all eight contracts other than
+In `contracts/evm-v4-byos/src`, all eight contracts other than
 `RepositoryCore` are byte-identical to the v3 sources; `SuiteDirectory`
 differs only in `suiteVersion = 4`. `RepositoryCore` is the one rewritten
 contract — commitment state, CAS, tombstones, ref-restorable events, and the

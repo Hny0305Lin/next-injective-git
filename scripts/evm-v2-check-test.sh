@@ -50,16 +50,16 @@ run_required_file_failure() {
   local fixture="$TEMP_ROOT/$case_name"
   local relative path output
 
-  mkdir -p "$fixture/scripts" "$fixture/contracts/evm-v2"
+  mkdir -p "$fixture/scripts" "$fixture/contracts/evm-v3-ipfs"
   cp -- "$GATE" "$fixture/scripts/evm-v2-check.sh"
   for relative in "${required_files[@]}"; do
-    path="$fixture/contracts/evm-v2/$relative"
+    path="$fixture/contracts/evm-v3-ipfs/$relative"
     mkdir -p "$(dirname "$path")"
     printf 'fixture\n' > "$path"
   done
   case "$state" in
-    missing) rm -f -- "$fixture/contracts/evm-v2/$target" ;;
-    empty) : > "$fixture/contracts/evm-v2/$target" ;;
+    missing) rm -f -- "$fixture/contracts/evm-v3-ipfs/$target" ;;
+    empty) : > "$fixture/contracts/evm-v3-ipfs/$target" ;;
     *) echo "unknown fixture state: $state" >&2; exit 2 ;;
   esac
 
@@ -67,7 +67,7 @@ run_required_file_failure() {
     echo "$case_name unexpectedly passed" >&2
     exit 1
   fi
-  if ! grep -Fq "missing or empty EVM V2 file: contracts/evm-v2/$target" <<< "$output"; then
+  if ! grep -Fq "missing or empty EVM V2 file: contracts/evm-v3-ipfs/$target" <<< "$output"; then
     echo "$case_name failed for the wrong reason" >&2
     printf '%s\n' "$output" >&2
     exit 1

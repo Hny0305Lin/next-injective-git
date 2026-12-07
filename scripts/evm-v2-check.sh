@@ -6,7 +6,7 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-CONTRACT_DIR="$ROOT/contracts/evm-v2"
+CONTRACT_DIR="$ROOT/contracts/evm-v3-ipfs"
 required=0
 verbose=0
 
@@ -16,7 +16,7 @@ usage: evm-v2-check.sh [--required] [--verbose]
 
 Runs the offline Solidity source/ABI check and, when Foundry is installed,
 Foundry unit/stateful-invariant tests plus representative executable gas
-ceilings and a gas report for contracts/evm-v2. Without --required, a missing Foundry
+ceilings and a gas report for contracts/evm-v3-ipfs. Without --required, a missing Foundry
 installation is reported as SKIP and exits successfully. With --required, the
 same condition is a failure.
 EOF
@@ -44,10 +44,10 @@ if ! command -v node >/dev/null 2>&1; then
   echo "SKIP: node not found; Solidity source/ABI compile check was not run"
 elif [[ ! -f "$CONTRACT_DIR/node_modules/solc/solc.js" ]]; then
   if ((required)); then
-    echo "FAIL: locked solc is not installed; run npm ci --prefix contracts/evm-v2" >&2
+    echo "FAIL: locked solc is not installed; run npm ci --prefix contracts/evm-v3-ipfs" >&2
     exit 1
   fi
-  echo "SKIP: locked solc is not installed; run npm ci --prefix contracts/evm-v2"
+  echo "SKIP: locked solc is not installed; run npm ci --prefix contracts/evm-v3-ipfs"
 else
   node "$ROOT/scripts/evm-suite-solc-check.mjs"
 fi
@@ -85,7 +85,7 @@ for file in \
   artifacts/ReleaseModule.json \
   README.md; do
   if [[ ! -s "$CONTRACT_DIR/$file" ]]; then
-    echo "FAIL: missing or empty EVM V2 file: contracts/evm-v2/$file" >&2
+    echo "FAIL: missing or empty EVM V2 file: contracts/evm-v3-ipfs/$file" >&2
     exit 1
   fi
 done

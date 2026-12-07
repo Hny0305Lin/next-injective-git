@@ -10,6 +10,9 @@ test.describe('Navigation and Routing', () => {
     // Monitor page
     await page.goto('/monitor');
     await expect(page.locator('h2').first()).toBeVisible();
+    const sources = page.locator('.monitor-source-grid');
+    await expect(sources.getByText('Suite v3 · IPFS', { exact: true })).toBeVisible();
+    await expect(sources.getByText('Suite v4 · BYOS', { exact: true })).toBeVisible();
 
     // Settings page
     await page.goto('/settings');
@@ -319,8 +322,8 @@ test.describe('Visual Regression', () => {
 test.describe('SuiteDirectory settings', () => {
   test('should save independent switches and rename a custom SuiteDirectory while typing', async ({ page }) => {
     const chooser = page.getByRole('switch', { name: 'Choose SuiteDirectory' });
-    const v4 = page.getByRole('switch', { name: 'EVM V4', exact: true });
-    const v3 = page.getByRole('switch', { name: 'EVM V2/V3', exact: true });
+    const v4 = page.getByRole('switch', { name: 'Suite v4 · BYOS', exact: true });
+    const v3 = page.getByRole('switch', { name: 'Suite v3 · IPFS', exact: true });
 
     await page.goto('/settings');
     await chooser.click({ button: 'right' });

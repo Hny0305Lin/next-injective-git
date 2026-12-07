@@ -140,7 +140,7 @@ export const MODULE_ABIS: Record<SuiteModuleKey, Abi> = {
 
 export const activityAbis = [coreAbi, moderationAbi, economicAbi, badgeAbi] as const;
 
-// The storage-neutral successor suite (contracts/evm-v2-successor) speaks a
+// The storage-neutral successor suite (contracts/evm-v4-byos) speaks a
 // commitment-shaped ref ABI. It is dispatched by suite version, never mixed
 // with the legacy v3 core ABI.
 export const SUITE_SUCCESSOR_VERSION = 4n;

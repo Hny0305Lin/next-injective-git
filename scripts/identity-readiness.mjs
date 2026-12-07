@@ -16,13 +16,13 @@ const check = (condition, message) => {
 
 let abi;
 try {
-  abi = JSON.parse(read("contracts/evm-v2/abi/RepositoryCore.json"));
+  abi = JSON.parse(read("contracts/evm-v3-ipfs/abi/RepositoryCore.json"));
 } catch (error) {
   console.error(`IDENTITY READINESS: FAIL (ABI parse: ${error.message})`);
   process.exit(1);
 }
 
-const core = read("contracts/evm-v2/src/RepositoryCore.sol");
+const core = read("contracts/evm-v3-ipfs/src/RepositoryCore.sol");
 const webAbi = read("web/src/lib/abis.ts");
 const webRegistry = read("web/src/lib/registry.ts");
 const goRegistry = read("cli/internal/chain/evm_suite_registry.go");

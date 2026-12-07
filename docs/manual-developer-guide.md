@@ -11,8 +11,8 @@ version, and the documentation and evidence rules the project runs on.
 
 | Path | Contents |
 |---|---|
-| `contracts/evm-v2/` | Suite v3 — nine Solidity contracts, Foundry config, checked-in `abi/`, `artifacts/`, `out/` |
-| `contracts/evm-v2-successor/` | Suite v4 — evolved `RepositoryCore.sol`; the other eight sources byte-identical to v3 |
+| `contracts/evm-v3-ipfs/` | Suite v3 — nine Solidity contracts, Foundry config, checked-in `abi/`, `artifacts/`, `out/` |
+| `contracts/evm-v4-byos/` | Suite v4 — evolved `RepositoryCore.sol`; the other eight sources byte-identical to v3 |
 | `cli/` | `igit` (`cmd/igit`), `git-remote-igit` (`cmd/git-remote-igit`), suite deployment and migration tools, `internal/` packages |
 | `web/` | React + Vite browser application (viem for Suite reads and legacy EVM transactions) |
 | `protocol/` | Shared protocol material — `packmanifest/vectors.json` canonical-JSON cross-vectors |
@@ -87,11 +87,11 @@ the successor — verifies the "unchanged from v3" file set and the checked-in
 `abi/` / `artifacts/` parity:
 
 ```console
-$ npm ci --prefix contracts/evm-v2
-$ npm run check --prefix contracts/evm-v2           # or --write-abi / --write-artifacts
+$ npm ci --prefix contracts/evm-v3-ipfs
+$ npm run check --prefix contracts/evm-v3-ipfs           # or --write-abi / --write-artifacts
 
-$ npm ci --prefix contracts/evm-v2-successor
-$ npm run check --prefix contracts/evm-v2-successor
+$ npm ci --prefix contracts/evm-v4-byos
+$ npm run check --prefix contracts/evm-v4-byos
 ```
 
 With Foundry installed you can additionally run the suite's state-machine
@@ -99,7 +99,7 @@ tests, bootstrap-ordering, policy-hook, capability, gas-report, and invariant
 checks:
 
 ```console
-$ cd contracts/evm-v2 && forge build && forge test -vvv
+$ cd contracts/evm-v3-ipfs && forge build && forge test -vvv
 ```
 
 > **Foundry note.** The project's own machines currently have no `forge` on

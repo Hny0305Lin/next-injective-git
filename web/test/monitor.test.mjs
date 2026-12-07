@@ -32,7 +32,7 @@ test("Monitor exposes V1 status without enumerating or ranking V1 repositories",
   assert.match(monitor, /prepareCosmWasmV1Snapshot/);
   assert.match(monitor, /COSMWASM_V1_ARCHIVE\.explorer/);
   assert.doesNotMatch(monitor, /listCosmWasmV1Repos|listCosmWasmV1Refs|leaderboard|ranking/i);
-  assert.match(monitor, /Migration to EVM V2 is required/);
+  assert.match(monitor, /Migration to Suite v3 or later is required/);
 });
 
 test("Monitor activity retains an explicit bounded observation window", async () => {

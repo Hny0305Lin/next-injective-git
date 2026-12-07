@@ -20,7 +20,7 @@ const testCommit = "0123456789abcdef0123456789abcdef01234567"
 
 func testArtifactDirectory(t *testing.T) string {
 	t.Helper()
-	path, err := filepath.Abs(filepath.Join("..", "..", "..", "contracts", "evm-v2", "artifacts"))
+	path, err := filepath.Abs(filepath.Join("..", "..", "..", "contracts", "evm-v3-ipfs", "artifacts"))
 	if err != nil {
 		t.Fatal(err)
 	}

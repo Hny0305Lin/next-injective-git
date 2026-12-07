@@ -49,9 +49,9 @@ storage onto v3 or IPFS onto v4.
 
 ## Source Boundaries
 
-- `contracts/evm-v2`: nine Solidity contracts, fixed `solc 0.8.24`, checked ABI
+- `contracts/evm-v3-ipfs`: nine Solidity contracts, fixed `solc 0.8.24`, checked ABI
   and deployment artifacts (Suite v3, IPFS `packUris`).
-- `contracts/evm-v2-successor`: Suite v4 (BYOS) — commitment-shaped
+- `contracts/evm-v4-byos`: Suite v4 (BYOS) — commitment-shaped
   `RepositoryCore` (manifest digest/size/bootstrap locator + revision CAS) and
   a `suiteVersion = 4` Directory; all other modules are byte-identical to v3.
 - `cli`: Go CLI, Git remote helper (v3 IPFS / v4 BYOS dispatch), EVM
@@ -119,7 +119,7 @@ source of truth; Simplified Chinese is served through Docusaurus i18n under
 ```sh
 (cd cli && go vet ./... && go test ./...)
 (cd web && npm ci && npm run test:api && npm run typecheck && npm run build)
-npm ci --prefix contracts/evm-v2
+npm ci --prefix contracts/evm-v3-ipfs
 bash scripts/evm-v2-check.sh --required
 bash scripts/suite-readiness.sh --required
 bash scripts/migration-cutover-readiness-test.sh

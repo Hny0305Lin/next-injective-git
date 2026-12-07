@@ -1,7 +1,7 @@
 # Immutable EVM Suite Architecture
 
 Scope updated: 2026-10-05 (Asia/Shanghai). Suite v4 (BYOS successor) is
-implemented in `contracts/evm-v2-successor`, deployed and active on Injective
+implemented in `contracts/evm-v4-byos`, deployed and active on Injective
 testnet, and reached by CLI/Web through on-chain version dispatch; real
 Cloudflare R2 end-to-end Git flows PASS. The 2026-09-13 audit facts remain
 bound to the [audit baseline](reconciliation-baseline-2026-09-12.md). Still
@@ -105,7 +105,7 @@ object-storage path does not probe or require Kubo, the IPFS network, or the
 iGit replication/gateway services.
 
 Because Suite contracts are immutable, the storage-neutral commitment is a new
-successor Suite (`contracts/evm-v2-successor`, `suiteVersion = 4`), deployed
+successor Suite (`contracts/evm-v4-byos`, `suiteVersion = 4`), deployed
 and active on Injective testnet; v3 contracts, ABIs, and deployment evidence
 are untouched. A fresh successor does not require history import; migrating
 existing v3 history is a separate approved scope. Existing v3 addresses, ABIs

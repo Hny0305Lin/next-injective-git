@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// Successor-suite solc gate. Compiles contracts/evm-v2-successor with the same
+// Successor-suite solc gate. Compiles contracts/evm-v4-byos with the same
 // locked solc 0.8.24 settings as the v3 gate, enforces EIP-170 limits, and
 // verifies that the eight modules declared "source-level unchanged from v3"
 // really are byte-identical (SuiteDirectory may differ only in suiteVersion).
@@ -15,8 +15,8 @@ import { fileURLToPath } from "node:url";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const root = resolve(scriptDir, "..");
-const contractDir = resolve(root, "contracts", "evm-v2-successor");
-const v3Dir = resolve(root, "contracts", "evm-v2");
+const contractDir = resolve(root, "contracts", "evm-v4-byos");
+const v3Dir = resolve(root, "contracts", "evm-v3-ipfs");
 const srcDir = resolve(contractDir, "src");
 const testPath = resolve(contractDir, "test", "SuiteArchitecture.t.sol");
 const solcPackagePath = resolve(contractDir, "node_modules", "solc", "package.json");
@@ -35,7 +35,7 @@ const productionContracts = new Map([
   ["ReleaseModule", "src/ReleaseModule.sol"],
 ]);
 
-// Files that must stay byte-identical to contracts/evm-v2 (unchanged modules).
+// Files that must stay byte-identical to contracts/evm-v3-ipfs (unchanged modules).
 const unchangedFromV3 = [
   "src/suite/ISuite.sol",
   "src/suite/SuiteModule.sol",
@@ -52,7 +52,7 @@ for (const name of unchangedFromV3) {
   const successor = readFileSync(resolve(contractDir, name));
   const v3 = readFileSync(resolve(v3Dir, name));
   if (!successor.equals(v3)) {
-    console.error(`FAIL: ${name} drifted from contracts/evm-v2; only RepositoryCore may evolve and SuiteDirectory may bump suiteVersion`);
+    console.error(`FAIL: ${name} drifted from contracts/evm-v3-ipfs; only RepositoryCore may evolve and SuiteDirectory may bump suiteVersion`);
     process.exit(1);
   }
 }
@@ -81,7 +81,7 @@ let solcPackage;
 try {
   solcPackage = JSON.parse(readFileSync(solcPackagePath, "utf8"));
 } catch (error) {
-  console.error(`FAIL: locked solc package is unavailable (${error.message}); run npm ci --prefix contracts/evm-v2-successor`);
+  console.error(`FAIL: locked solc package is unavailable (${error.message}); run npm ci --prefix contracts/evm-v4-byos`);
   process.exit(1);
 }
 if (solcPackage.version !== "0.8.24") {

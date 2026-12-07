@@ -46,6 +46,7 @@ import {
 
 import { ContractTypeBadge } from "./components/ContractTypeBadge";
 import { repoIndexShared, resolveEntryTarget, searchRepoEntries, type RepoIndexEntry, type RepoIndexStatus } from "./lib/repo-index";
+import { V3_IPFS, V4_BYOS, versionLabel } from "./lib/suite-compat";
 
 import { truncateAddress } from "./lib/utils";
 import {
@@ -758,11 +759,11 @@ export default function App() {
             <div className="side-nav-label">Architecture</div>
             <div className="side-nav-meta">
               <span className="side-nav-meta-icon"><IconifyIcon icon="mdi:ethereum" width={14} height={14} aria-hidden="true" /></span>
-              <span><b>EVM V2/V3</b><small>Current repositories · packs on IPFS</small></span>
+              <span><b>{versionLabel(V3_IPFS)}</b><small>Current repositories · packs on IPFS</small></span>
             </div>
             <div className="side-nav-meta">
               <span className="side-nav-meta-icon"><Database size={14} aria-hidden="true" /></span>
-              <span><b>EVM V4</b><small>Successor suite · BYOS storage buckets</small></span>
+              <span><b>{versionLabel(V4_BYOS)}</b><small>Successor suite · BYOS storage buckets</small></span>
             </div>
             <div className="side-nav-meta">
               <span className="side-nav-meta-icon"><IconifyIcon icon="brand:cosmwasm" width={14} height={14} aria-hidden="true" /></span>

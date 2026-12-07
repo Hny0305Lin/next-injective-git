@@ -15,9 +15,9 @@ web/dist/
 web/playwright-report/
 web/test-results/
 web/src/.chain-evm-v2.test.generated.mjs
-contracts/evm-v2/node_modules/
-contracts/evm-v2/cache/
-contracts/evm-v2/out/
+contracts/evm-v3-ipfs/node_modules/
+contracts/evm-v3-ipfs/cache/
+contracts/evm-v3-ipfs/out/
 /.codex-foundry-*/
 /docs/juice-check.haxeml
 
@@ -66,7 +66,9 @@ web/.vercel/
 .env*
 
 # Node.js dependencies
-contracts/evm-v2-successor/node_modules/
+contracts/evm-v4-byos/node_modules/
+contracts/evm-v4-byos/cache/
+contracts/evm-v4-byos/out/
 
 # igit Documentation site
 # https://docs.igit.xyz/

@@ -30,7 +30,7 @@ jobs:
           cache: npm
           cache-dependency-path: |
             web/package-lock.json
-            contracts/evm-v2/package-lock.json
+            contracts/evm-v3-ipfs/package-lock.json
 
       - name: validate release tag
         env:
@@ -44,7 +44,7 @@ jobs:
         run: npm ci
 
       - name: install locked Solidity compiler
-        run: npm ci --prefix contracts/evm-v2
+        run: npm ci --prefix contracts/evm-v3-ipfs
 
       - name: test Go CLI
         working-directory: cli

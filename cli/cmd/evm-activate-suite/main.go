@@ -51,7 +51,7 @@ func main() {
 	flag.StringVar(&keyName, "key", "", "keystore key name (e.g., 'igit-dev')")
 	flag.StringVar(&rpcURL, "rpc", "", "EVM JSON-RPC endpoint")
 	flag.Uint64Var(&chainID, "chain-id", 1439, "EVM chain ID")
-	flag.StringVar(&artifacts, "artifacts", "contracts/evm-v2/artifacts", "artifact directory")
+	flag.StringVar(&artifacts, "artifacts", "contracts/evm-v3-ipfs/artifacts", "artifact directory")
 	// snapshot-root-flag: defaults to the v3 historical root; successor suites pass their own deployment root.
 	var snapshotRootOverride string
 	flag.StringVar(&snapshotRootOverride, "snapshot-root", "", "suite snapshot root (defaults to the v3 historical root)")

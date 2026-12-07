@@ -34,10 +34,10 @@ try {
   }
 
   $suiteFiles = @(
-    & git -C $cleanPath ls-files contracts/evm-v2 cli/internal/chain/abi |
+    & git -C $cleanPath ls-files contracts/evm-v3-ipfs cli/internal/chain/abi |
       Where-Object {
         $_ -match '\.sol$' -or
-        $_ -match '^contracts/evm-v2/(abi|artifacts)/[^/]+\.json$' -or
+        $_ -match '^contracts/evm-v3-ipfs/(abi|artifacts)/[^/]+\.json$' -or
         $_ -match '^cli/internal/chain/abi/[^/]+\.json$'
       }
   )
@@ -57,11 +57,11 @@ try {
     }
   }
 
-  & npm ci --prefix (Join-Path $cleanPath 'contracts/evm-v2')
+  & npm ci --prefix (Join-Path $cleanPath 'contracts/evm-v3-ipfs')
   if ($LASTEXITCODE -ne 0) { throw "npm ci failed in clean checkout" }
-  & npm run check --prefix (Join-Path $cleanPath 'contracts/evm-v2')
+  & npm run check --prefix (Join-Path $cleanPath 'contracts/evm-v3-ipfs')
   if ($LASTEXITCODE -ne 0) { throw "Solidity/ABI/artifact check failed in clean checkout" }
-  & go -C (Join-Path $cleanPath 'cli') run ./cmd/igit-deploy-suite --artifacts ../contracts/evm-v2/artifacts --check
+  & go -C (Join-Path $cleanPath 'cli') run ./cmd/igit-deploy-suite --artifacts ../contracts/evm-v3-ipfs/artifacts --check
   if ($LASTEXITCODE -ne 0) { throw "deployment artifact check failed in clean checkout" }
 
   Write-Host "WINDOWS CLEAN SUITE CHECK: PASS"

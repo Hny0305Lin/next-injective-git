@@ -36,7 +36,7 @@ func main() {
 	flag.StringVar(&directory, "directory", "", "SuiteDirectory address")
 	flag.StringVar(&coordinator, "coordinator", "", "BootstrapCoordinator address")
 	flag.StringVar(&core, "core", "", "RepositoryCore address (optional)")
-	flag.StringVar(&artifacts, "artifacts", "contracts/evm-v2/artifacts", "artifact directory")
+	flag.StringVar(&artifacts, "artifacts", "contracts/evm-v3-ipfs/artifacts", "artifact directory")
 	flag.StringVar(&rpcURL, "rpc", "", "EVM JSON-RPC endpoint (defaults to config)")
 	flag.StringVar(&txHash, "tx-hash", "", "transaction hash to inspect (read-only)")
 	flag.StringVar(&codeAddresses, "code-addresses", "", "comma-separated addresses to inspect (read-only)")

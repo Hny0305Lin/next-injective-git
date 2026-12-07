@@ -252,7 +252,7 @@ AWS 冲突语义见本文件的[条件写来源](https://docs.aws.amazon.com/Ama
 | 新建 `cli/internal/packstore` 及 Go/TS manifest 模块 | 纯协议/校验、writer/reader/capabilities、provider adapters、mock transport；不要把具体 API 放入 chain 层 |
 | [config.go](../cli/internal/config/config.go)、[helper main](../cli/cmd/git-remote-igit/main.go) | provider allowlist、本地 credential reference、独立 reader、provider-specific preflight |
 | [chain/types.go](../cli/internal/chain/types.go)、[backend.go](../cli/internal/chain/backend.go)、[evm_suite_registry.go](../cli/internal/chain/evm_suite_registry.go) | 区分 legacy PackURIs 与 successor commitment，不用同一 string[] 偷渡新类型 |
-| [RepositoryCore.sol](../contracts/evm-v2/src/RepositoryCore.sol)、[ISuite.sol](../contracts/evm-v2/src/suite/ISuite.sol)、[SuiteDirectory.sol](../contracts/evm-v2/src/SuiteDirectory.sol) | successor state/getRef/CAS/events/fork/bootstrap 与版本规则；保持不可升级及模块权限职责 |
+| [RepositoryCore.sol](../contracts/evm-v4-byos/src/RepositoryCore.sol)、[ISuite.sol](../contracts/evm-v4-byos/src/suite/ISuite.sol)、[SuiteDirectory.sol](../contracts/evm-v4-byos/src/SuiteDirectory.sol) | successor state/getRef/CAS/events/fork/bootstrap 与版本规则；保持不可升级及模块权限职责 |
 | [gitstore.ts](../web/src/lib/gitstore.ts)、[profile.ts](../web/src/lib/profile.ts)、[registry.ts](../web/src/lib/registry.ts)、[transport.ts](../web/src/lib/transport.ts) | 公开 manifest/pack verified reader、内存上限、版本化解码、CORS/鉴权限制提示；无云 secret |
 | ABI/artifacts、索引器与 evidence gates | 同一 reviewed protocol 的 parity 测试；旧 v3 ABI/历史证据保留，不修改以伪装 successor 可用 |
 

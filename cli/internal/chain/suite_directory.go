@@ -17,7 +17,7 @@ import (
 const SupportedSuiteVersion uint64 = 3
 
 // SuccessorSuiteVersion is the reviewed suiteVersion of the storage-neutral
-// successor suite (contracts/evm-v2-successor). It is dispatched, never mixed:
+// successor suite (contracts/evm-v4-byos). It is dispatched, never mixed:
 // clients either speak the legacy v3 ABI or the successor ABI for one suite.
 const SuccessorSuiteVersion uint64 = 4
 

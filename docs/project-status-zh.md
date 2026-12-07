@@ -1,7 +1,7 @@
 # 项目状态：事实核对入口
 
 当前状态（2026-10-05）：**Suite v4（BYOS）已交付。** successor 套件
-（`contracts/evm-v2-successor`，suiteVersion 4）已部署并激活于 Injective 测试网
+（`contracts/evm-v4-byos`，suiteVersion 4）已部署并激活于 Injective 测试网
 （Directory `0xf987396475d0a4c96b722e993a95d8720a6292ad`，证据
 `local-only/successor-deploy/deployment5.json`）；CLI/Web 按链上套件版本分派
 （v3 → legacy IPFS，v4 → 验证式 BYOS 路径）；真实 Cloudflare R2 端到端 Git 流程

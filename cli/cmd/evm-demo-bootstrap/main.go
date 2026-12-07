@@ -73,7 +73,7 @@ func main() {
 	flag.StringVar(&keyName, "key", "", "encrypted EVM key name")
 	flag.StringVar(&directory, "directory", "", "expected SuiteDirectory address")
 	flag.StringVar(&rpcURL, "rpc", "", "EVM JSON-RPC endpoint (defaults to config)")
-	flag.StringVar(&artifacts, "artifacts", "contracts/evm-v2/artifacts", "artifact directory")
+	flag.StringVar(&artifacts, "artifacts", "contracts/evm-v3-ipfs/artifacts", "artifact directory")
 	flag.Uint64Var(&chainID, "chain-id", 1439, "expected EVM chain ID")
 	flag.Parse()
 	if planPath == "" || manifestPath == "" || evidencePath == "" || keyName == "" || directory == "" {

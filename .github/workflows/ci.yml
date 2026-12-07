@@ -13,7 +13,8 @@ on:
       - "README.md"
       - "CLAUDE.md"
       - "cli/**"
-      - "contracts/evm-v2/**"
+      - "contracts/evm-v3-ipfs/**"
+      - "contracts/evm-v4-byos/**"
       - "docs/**"
       - "scripts/**"
       - "web/**"
@@ -26,7 +27,8 @@ on:
       - "README.md"
       - "CLAUDE.md"
       - "cli/**"
-      - "contracts/evm-v2/**"
+      - "contracts/evm-v3-ipfs/**"
+      - "contracts/evm-v4-byos/**"
       - "docs/**"
       - "scripts/**"
       - "web/**"
@@ -108,7 +110,7 @@ jobs:
               web/*|vercel.json)
                 web=true
                 ;;
-              cli/*|contracts/evm-v2/*)
+              cli/*|contracts/evm-v3-ipfs/*|contracts/evm-v4-byos/*)
                 native=true
                 ;;
               # Documentation and EOL rules are consumed only by the script
@@ -195,14 +197,18 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: contracts/evm-v2/package-lock.json
+          cache-dependency-path: |
+            contracts/evm-v3-ipfs/package-lock.json
+            contracts/evm-v4-byos/package-lock.json
 
       - name: immutable Suite Linux artifact gate
         working-directory: .
         run: |
-          npm ci --prefix contracts/evm-v2
-          npm run check --prefix contracts/evm-v2
-          go -C cli run ./cmd/igit-deploy-suite --artifacts ../contracts/evm-v2/artifacts --check
+          npm ci --prefix contracts/evm-v3-ipfs
+          npm run check --prefix contracts/evm-v3-ipfs
+          go -C cli run ./cmd/igit-deploy-suite --artifacts ../contracts/evm-v3-ipfs/artifacts --check
+          npm ci --prefix contracts/evm-v4-byos
+          npm run check --prefix contracts/evm-v4-byos
 
       - name: vet
         run: go vet ./...
@@ -268,11 +274,11 @@ jobs:
           git checkout-index --force --all
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $suiteFiles = @(
-            git ls-files contracts/evm-v2 contracts/evm-v2-successor cli/internal/chain/abi cli/internal/chain/successor/abi |
+            git ls-files contracts/evm-v3-ipfs contracts/evm-v4-byos cli/internal/chain/abi cli/internal/chain/successor/abi |
               Where-Object {
                 $_ -match '\.sol$' -or
-                $_ -match '^contracts/evm-v2/(abi|artifacts)/[^/]+\.json$' -or
-                $_ -match '^contracts/evm-v2-successor/(abi|artifacts)/[^/]+\.json$' -or
+                $_ -match '^contracts/evm-v3-ipfs/(abi|artifacts)/[^/]+\.json$' -or
+                $_ -match '^contracts/evm-v4-byos/(abi|artifacts)/[^/]+\.json$' -or
                 $_ -match '^cli/internal/chain/abi/[^/]+\.json$' -or
                 $_ -match '^cli/internal/chain/successor/abi/[^/]+\.json$'
               }
@@ -302,17 +308,17 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: contracts/evm-v2/package-lock.json
+          cache-dependency-path: contracts/evm-v3-ipfs/package-lock.json
 
       - name: immutable Suite Windows artifact gate
         shell: pwsh
         working-directory: .
         run: |
-          npm ci --prefix contracts/evm-v2
+          npm ci --prefix contracts/evm-v3-ipfs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm run check --prefix contracts/evm-v2
+          npm run check --prefix contracts/evm-v3-ipfs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go -C cli run ./cmd/igit-deploy-suite --artifacts ../contracts/evm-v2/artifacts --check
+          go -C cli run ./cmd/igit-deploy-suite --artifacts ../contracts/evm-v3-ipfs/artifacts --check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: clean Windows checkout Suite gate
@@ -707,10 +713,10 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: contracts/evm-v2/package-lock.json
+          cache-dependency-path: contracts/evm-v3-ipfs/package-lock.json
 
       - name: install locked Solidity compiler
-        run: npm ci --prefix contracts/evm-v2
+        run: npm ci --prefix contracts/evm-v3-ipfs
 
       - uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09
         with:

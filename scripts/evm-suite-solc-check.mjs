@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const root = resolve(scriptDir, "..");
-const contractDir = resolve(root, "contracts", "evm-v2");
+const contractDir = resolve(root, "contracts", "evm-v3-ipfs");
 const srcDir = resolve(contractDir, "src");
 const artifactDir = resolve(contractDir, "artifacts");
 const testPath = resolve(contractDir, "test", "SuiteArchitecture.t.sol");
@@ -39,7 +39,7 @@ let solcPackage;
 try {
   solcPackage = JSON.parse(readFileSync(solcPackagePath, "utf8"));
 } catch (error) {
-  console.error(`FAIL: locked solc package is unavailable (${error.message}); run npm ci --prefix contracts/evm-v2`);
+  console.error(`FAIL: locked solc package is unavailable (${error.message}); run npm ci --prefix contracts/evm-v3-ipfs`);
   process.exit(1);
 }
 if (solcPackage.version !== "0.8.24") {

@@ -17,15 +17,15 @@ esac
 [[ $# -le 1 ]] || { usage; exit 2; }
 
 required_files=(
-  contracts/evm-v2/src/SuiteDirectory.sol
-  contracts/evm-v2/src/BootstrapCoordinator.sol
-  contracts/evm-v2/src/RepositoryCore.sol
-  contracts/evm-v2/src/RecoveryModule.sol
-  contracts/evm-v2/src/ModerationModule.sol
-  contracts/evm-v2/src/EconomicModule.sol
-  contracts/evm-v2/src/UsernameModule.sol
-  contracts/evm-v2/src/BadgeModule.sol
-  contracts/evm-v2/src/ReleaseModule.sol
+  contracts/evm-v3-ipfs/src/SuiteDirectory.sol
+  contracts/evm-v3-ipfs/src/BootstrapCoordinator.sol
+  contracts/evm-v3-ipfs/src/RepositoryCore.sol
+  contracts/evm-v3-ipfs/src/RecoveryModule.sol
+  contracts/evm-v3-ipfs/src/ModerationModule.sol
+  contracts/evm-v3-ipfs/src/EconomicModule.sol
+  contracts/evm-v3-ipfs/src/UsernameModule.sol
+  contracts/evm-v3-ipfs/src/BadgeModule.sol
+  contracts/evm-v3-ipfs/src/ReleaseModule.sol
   scripts/evm-suite-solc-check.mjs
   cli/internal/chain/suite_directory.go
   cli/internal/chain/evm_suite_registry.go
@@ -41,11 +41,11 @@ for file in "${required_files[@]}"; do
 done
 
 for contract in SuiteDirectory BootstrapCoordinator RepositoryCore RecoveryModule ModerationModule EconomicModule UsernameModule BadgeModule ReleaseModule; do
-  [[ -s "$ROOT/contracts/evm-v2/abi/$contract.json" ]] || { echo "FAIL: missing ABI for $contract" >&2; exit 1; }
-  [[ -s "$ROOT/contracts/evm-v2/artifacts/$contract.json" ]] || { echo "FAIL: missing compiler artifact for $contract" >&2; exit 1; }
+  [[ -s "$ROOT/contracts/evm-v3-ipfs/abi/$contract.json" ]] || { echo "FAIL: missing ABI for $contract" >&2; exit 1; }
+  [[ -s "$ROOT/contracts/evm-v3-ipfs/artifacts/$contract.json" ]] || { echo "FAIL: missing compiler artifact for $contract" >&2; exit 1; }
 done
 
-if find "$ROOT/contracts/evm-v2" -type f -name 'RepoRegistryV2*' -print -quit | grep -q .; then
+if find "$ROOT/contracts/evm-v3-ipfs" -type f -name 'RepoRegistryV2*' -print -quit | grep -q .; then
   echo "FAIL: undeployed RepoRegistryV2 alpha files remain in the Suite package" >&2
   exit 1
 fi

@@ -1,6 +1,6 @@
 // Package successor provides the versioned client types, ABI bindings and a
 // contract-faithful fake chain for the storage-neutral successor suite
-// (contracts/evm-v2-successor). It never loads or modifies the legacy v3 ABI.
+// (contracts/evm-v4-byos). It never loads or modifies the legacy v3 ABI.
 package successor
 
 import (

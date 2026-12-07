@@ -1302,19 +1302,16 @@ test("suite-compat maps protocol versions to ref shapes, readers, and BYOS stora
   assert.match(versionLabel(7n), /untested/);
 });
 
-test("web splits EVM V2/V3 from EVM V4 BYOS in the architecture rail and repository badges", async () => {
+test("web shows full Suite labels in the architecture rail and short labels in repository badges", async () => {
   const app = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
-  assert.match(app, /EVM V2\/V3/);
-  assert.match(app, /<b>EVM V4<\/b>/);
-  assert.match(app, /BYOS storage buckets/);
-  assert.doesNotMatch(app, /<b>EVM V2<\/b>/);
+  assert.match(app, /<b>\{versionLabel\(V3_IPFS\)\}<\/b>/);
+  assert.match(app, /<b>\{versionLabel\(V4_BYOS\)\}<\/b>/);
 
   const badge = await readFile(new URL("../src/components/ContractTypeBadge.tsx", import.meta.url), "utf8");
   assert.match(badge, /usesByosStorage/);
   assert.match(badge, /contract-evm-v4/);
-  assert.match(badge, /byos-tag/);
-  assert.match(badge, /EVM V4/);
-  assert.match(badge, /EVM V2/);
+  assert.match(badge, /Suite v4/);
+  assert.match(badge, /Suite v3/);
 
   const registry = await readFile(new URL("../src/lib/registry.ts", import.meta.url), "utf8");
   assert.match(registry, /suite_version: binding\.version/);

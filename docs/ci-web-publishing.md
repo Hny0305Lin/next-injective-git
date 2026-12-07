@@ -64,7 +64,7 @@ the diff and emits two flags that downstream jobs consume.
 
 | Changed path | `native` | `web` | `lightweight` |
 | --- | --- | --- | --- |
-| `cli/**`, `contracts/evm-v2/**` | true | false | false |
+| `cli/**`, `contracts/evm-v3-ipfs/**`, `contracts/evm-v4-byos/**` | true | false | false |
 | `docs/**`, `README.md`, `CLAUDE.md`, `.gitattributes` | false | false | true |
 | `web/**`, `vercel.json` | false | true | false |
 | `.github/workflows/**`, `scripts/**` | true | true | true |
@@ -79,7 +79,7 @@ single CI consumer of `docs/**` and the root markdown files is the banned-V1
 grep in `suite-readiness.sh --source-only`; no Go code or Go test reads them.
 `.gitattributes` matters to the Windows Suite byte-bound checks, but those run
 inside `cli-windows`, which any change that can alter Suite bytes
-(`cli/**` or `contracts/evm-v2/**`) still triggers. An attributes-only push
+(`cli/**`, `contracts/evm-v3-ipfs/**`, or `contracts/evm-v4-byos/**`) still triggers. An attributes-only push
 therefore pays for the script gates, not the Go, Windows, and Foundry matrices.
 
 The classifier uses `git diff` rather than a third-party filter action. This

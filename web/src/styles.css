@@ -3378,22 +3378,11 @@ textarea.field:focus,
   background: var(--warn-soft);
 }
 
-/* EVM V4 repositories resolve packs from BYOS buckets instead of IPFS. */
+/* Suite v4 repositories resolve packs from BYOS buckets. */
 .contract-type-badge.contract-evm-v4 {
   color: var(--accent-3);
   border-color: color-mix(in srgb, var(--accent-3) 40%, var(--border));
   background: var(--accent-3-soft);
-}
-
-.contract-type-badge .byos-tag {
-  padding: 2px 4px;
-  margin: -1px -2px -1px 0;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent-3) 16%, transparent);
-  font-size: 0.54rem;
-  font-style: normal;
-  font-weight: 700;
-  letter-spacing: 0.05em;
 }
 
 .legacy-migration-alert {
