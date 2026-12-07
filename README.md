@@ -17,20 +17,20 @@ bindings before use, then dispatch to the IPFS path (v3) or the verified
 manifest/BYOS path (v4). There is no proxy, diamond, `delegatecall`, legacy
 write fallback, or mixed backend mode.
 
-> The checked-in public profiles intentionally contain no SuiteDirectory yet.
-> Commands that need the chain fail closed until reviewed deployment, migration,
-> fixed-block verification, and cutover evidence have passed. A testnet
-> successor Suite (v4) is deployed and active on Injective testnet
-> (`0xf987396475d0a4c96b722e993a95d8720a6292ad`); it is not yet a published
-> public profile. See [suite version compatibility](https://docs.igit.xyz/docs/suite-version-compatibility).
+> The CLI's built-in release profile ships with an empty `SuiteDirectory`.
+> The Web testnet profile lists the active Suite v4 BYOS and Suite v3 IPFS
+> directories. See the [suite version compatibility matrix](https://docs.igit.xyz/docs/suite-version-compatibility).
 
-**Current Status:** V4 BYOS delivered in testnet scope (updated 2026-10-09) —
-successor Suite deployed and active on Injective testnet, CLI/Web version
-dispatch, real Cloudflare R2 end-to-end Git flows and Web browsing, and
-incremental packs via manifest schema 2
-([ADR 0005](https://docs.igit.xyz/docs/adr/incremental-packs-via-manifest-schema-2)), all
-working without Kubo/WSL2/`injectived`. Suite v4 is **not finished**: still
-open are the real AWS S3 canary, real force-push/concurrency races, Blockscout
+**Suite v5 · CypherOS (2026-12-07).** The [standalone experiment](contracts/evm-v5-cypheros/README.md)
+passed local Mode 1 private Git acceptance and scoped CypherOS testnet payments
+for a fixed Release and private sponsorship. Public v5 Directory deployment,
+real private S3/R2 integration, and release acceptance remain open.
+
+**Suite v4 BYOS is delivered within testnet scope.** The successor is active
+on Injective testnet. CLI/Web version dispatch, real Cloudflare R2 Git flows,
+Web browsing, and incremental packs via manifest schema 2 work without Kubo,
+WSL2 or `injectived`. See [ADR 0005](https://docs.igit.xyz/docs/adr/incremental-packs-via-manifest-schema-2).
+Open items include the real AWS S3 canary, real force-push/concurrency races, Blockscout
 verification, Foundry gates (R04), successor publication evidence, security
 review, and mainnet governance approval. See
 [Project Status](https://docs.igit.xyz/docs/project-status) for a quick overview or
