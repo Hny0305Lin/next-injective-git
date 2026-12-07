@@ -534,23 +534,13 @@ jobs:
           esac
           exit 1
 
-      - name: pull production project settings
-        # Written directly from the two identifiers rather than discovered, since
-        # discovery is what was failing. vercel build --yes fills in the settings
-        # block afterwards.
+      - name: write Vercel project settings
         run: |
           set -uo pipefail
           mkdir -p .vercel
 
-          # The settings block is written out in full rather than fetched. With
-          # only projectId and orgId present, vercel build needs --yes and then
-          # performs its own full pull, which includes the environment step this
-          # token cannot complete. Supplying settings locally removes that
-          # dependency entirely.
-          #
-          # rootDirectory is the load-bearing field: the project builds from web/,
-          # which is also why web/vercel.json rather than a root one is read.
-          # Values mirror the live project as returned by vercel pull.
+          # Provide the settings needed by vercel build for a local build.
+          # rootDirectory points it to web/ and web/vercel.json.
           python3 - <<'PY'
           import json, os
           link = {
@@ -574,47 +564,9 @@ jobs:
           PY
           cat .vercel/project.json
 
-      # Continue-on-error: a project-scoped token may be denied env reads.
-      # The only build-time variable is VITE_WALLETCONNECT_PROJECT_ID, and
-      # the bundle production currently serves was itself built without
-      # it, so proceeding without it is not a regression. The step below
-      # reports whether it made it in.
-      - name: pull production environment
-        continue-on-error: true
-        run: |
-          vercel env pull .vercel/.env.production.local \
-            --environment=production --yes \
-            --token="$V_TOKEN"
-
-      - name: report build-time env availability
-        run: |
-          set -uo pipefail
-          if [[ -s .vercel/.env.production.local ]] &&
-             grep -q 'VITE_WALLETCONNECT_PROJECT_ID' .vercel/.env.production.local; then
-            echo "VITE_WALLETCONNECT_PROJECT_ID present; WalletConnect will be enabled"
-          else
-            echo "NOTE: VITE_WALLETCONNECT_PROJECT_ID unavailable to this token."
-            echo "The bundle will build without it, matching what production"
-            echo "already serves. To enable WalletConnect, add the value as a"
-            echo "repository secret and pass it to the build step directly."
-          fi
-
-      # Build-time Vite variables come from repository secrets and
-      # variables, not from `vercel env pull`: the project-scoped token
-      # cannot read project env vars, so every VITE_ var added in the Vercel
-      # dashboard is silently absent from CI-built bundles. Vite loads
-      # .env.production.local with the highest priority in production
-      # builds, so writing the file is the deterministic delivery path into
-      # `vercel build`'s vite invocation. The file lives in web/ (gitignored
-      # via `.env*`) and never enters dist/, so it cannot leak into the
-      # deployed static output.
-      #
-      # MapMonitor needs no map key: it renders OpenStreetMap tiles by
-      # default, and that keyless bundle is the expected production state,
-      # so a missing value is never fatal here. The optional VITE_MAP_*
-      # basemap overrides are repository VARIABLES (not secrets) and are
-      # written only when non-empty; unset variables simply leave the
-      # OpenStreetMap default in place.
+      # GitHub Actions supplies the Vite build inputs. Vite loads this file
+      # from web/ in production mode. The map overrides and WalletConnect
+      # project ID are optional.
       - name: write build-time Vite env
         env:
           MAP_BASEMAP: ${{ vars.VITE_MAP_BASEMAP }}
@@ -624,28 +576,30 @@ jobs:
         run: |
           set -euo pipefail
           umask 177
-          wrote_basemap=0
           {
             if [[ -n "${MAP_BASEMAP:-}" ]]; then
               printf 'VITE_MAP_BASEMAP=%s\n' "$MAP_BASEMAP"
-              wrote_basemap=1
             fi
             if [[ -n "${MAP_TILE_URL:-}" ]]; then
               printf 'VITE_MAP_TILE_URL=%s\n' "$MAP_TILE_URL"
-              wrote_basemap=1
             fi
             if [[ -n "${MAP_ATTRIBUTION:-}" ]]; then
               printf 'VITE_MAP_ATTRIBUTION=%s\n' "$MAP_ATTRIBUTION"
-              wrote_basemap=1
             fi
             if [[ -n "${WALLETCONNECT_ID:-}" ]]; then
               printf 'VITE_WALLETCONNECT_PROJECT_ID=%s\n' "$WALLETCONNECT_ID"
             fi
           } > web/.env.production.local
-          if [[ "$wrote_basemap" -eq 0 ]]; then
-            echo "No basemap variable is set; building with the default OpenStreetMap basemap (no map key required)."
+          if [[ -n "${WALLETCONNECT_ID:-}" ]]; then
+            echo "VITE_WALLETCONNECT_PROJECT_ID was written to the build environment."
+          else
+            echo "VITE_WALLETCONNECT_PROJECT_ID is unset; WalletConnect is disabled."
           fi
-          echo "wrote $(grep -c '^VITE_' web/.env.production.local) build-time Vite vars (values masked)"
+          if [[ -n "${MAP_BASEMAP:-}" || -n "${MAP_TILE_URL:-}" ]]; then
+            echo "Basemap overrides were supplied by GitHub Actions."
+          else
+            echo "Using the default OpenStreetMap basemap."
+          fi
 
       - name: build production bundle
         # Deliberately without --yes and without --scope. --yes makes build
