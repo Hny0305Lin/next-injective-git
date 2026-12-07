@@ -1,3 +1,5 @@
+import { formatEther } from "viem";
+
 export * from "./profile";
 export * from "./errors";
 export * from "./registry";
@@ -9,10 +11,7 @@ export { timeAgo } from "./utils";
 
 export function formatInj(amount: string, denom: string): string {
   if (denom !== "inj") return `${amount} ${denom}`;
-  const value = amount.padStart(19, "0");
-  const whole = value.slice(0, -18);
-  const fraction = value.slice(-18).replace(/0+$/, "").slice(0, 6);
-  return fraction ? `${whole}.${fraction} INJ` : `${whole} INJ`;
+  return `${formatEther(BigInt(amount))} INJ`;
 }
 
 export function formatFunds(funds: string): string {

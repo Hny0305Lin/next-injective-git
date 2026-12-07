@@ -1041,28 +1041,45 @@ input.field:focus {
   font-size: 0.9rem;
   margin-bottom: 8px;
 }
-.sponsor-connect {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
 .sponsor-fields {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
-.sponsor-fields .field {
+.sponsor-payment {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+}
+.sponsor-payment [data-slot="select-trigger"],
+.sponsor-payment .field.amount {
+  height: 36px;
+}
+.sponsor-payment [data-slot="select-trigger"] {
+  flex: none;
+  width: 10rem;
+  max-width: 100%;
+}
+.sponsor-payment .field.amount {
+  width: 11.5rem;
+  max-width: 100%;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.sponsor-payment .field.amount::placeholder {
+  color: var(--fg-muted);
+}
+.sponsor-fields .sponsor-message {
   width: auto;
+  flex: 1 1 14rem;
+  min-width: 0;
 }
-.sponsor-fields .field.amount {
-  width: 80px;
-  text-align: right;
-}
-.sponsor-fields .field:not(.amount) {
-  flex: 1;
-  min-width: 180px;
+.sponsor-status {
+  margin: 8px 0 0;
 }
 .sponsor-ok {
   margin-top: 8px;
@@ -1342,9 +1359,12 @@ input.field:focus {
     flex-direction: column;
     align-items: stretch;
   }
-  .sponsor-fields .field.amount {
+  .sponsor-payment .field.amount {
+    flex: 1 1 11.5rem;
+  }
+  .sponsor-fields .sponsor-message {
     width: 100%;
-    text-align: left;
+    flex: 1 1 auto;
   }
   .split-editor-row {
     grid-template-columns: minmax(0, 1fr) 108px 34px;

@@ -157,7 +157,7 @@ export default function SponsorsTab({
 
   return (
     <div>
-      <SponsorForm cfg={cfg} addr={addr} repo={repo} repoId={repoId} />
+      <SponsorForm cfg={cfg} addr={addr} repoId={repoId} />
 
       <div className="dash-section-title">Lifetime sponsorship</div>
       {totals.length === 0 ? (

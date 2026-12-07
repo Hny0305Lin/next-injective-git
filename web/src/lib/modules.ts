@@ -1,4 +1,4 @@
-import { zeroAddress, type Address, type Hex } from "viem";
+import { formatEther, zeroAddress, type Address, type Hex } from "viem";
 import { toEvmAddress, toInjectiveAddress } from "./address";
 import {
   clearQueryCache,
@@ -12,6 +12,7 @@ import type { AppConfig } from "./profile";
 
 const PAGE_SIZE = 64n;
 const MAX_REVENUE_SPLIT_RECIPIENTS = 20;
+export const MIN_SPONSOR_INJ = formatEther(1n);
 
 export interface SplitEntry {
   address: string;
@@ -123,7 +124,7 @@ function parseInjAmount(amount: string): bigint {
   if (!match) throw new Error("INJ amount must be a positive decimal with at most 18 fractional digits");
   const [whole] = amount.trim().split(".");
   const value = BigInt(whole) * 10n ** 18n + BigInt((match[1] ?? "").padEnd(18, "0") || "0");
-  if (value <= 0n) throw new Error("sponsorship amount must be greater than zero");
+  if (value <= 0n) throw new Error(`Enter at least ${MIN_SPONSOR_INJ} INJ.`);
   return value;
 }
 

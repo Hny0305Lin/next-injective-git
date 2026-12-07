@@ -1,7 +1,9 @@
-import { useCallback, useState } from "react";
+import { useId, useState, type FormEvent } from "react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useWallet } from "../../lib/WalletContext";
 import {
   formatError,
+  MIN_SPONSOR_INJ,
   sponsorWithEconomicModule,
   type AppConfig,
 } from "../../lib/chain";
@@ -10,84 +12,106 @@ import type { Hex } from "viem";
 export default function SponsorForm({
   cfg,
   addr,
-  repo,
   repoId,
 }: {
   cfg: AppConfig;
   addr: string;
-  repo: string;
   repoId: Hex | null;
 }) {
   const { connected, provider, openWalletModal, refreshBalance } = useWallet();
-  const [amount, setAmount] = useState("0.1");
+  const [token, setToken] = useState("INJ");
+  const [amount, setAmount] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [txhash, setTxhash] = useState("");
   const [err, setErr] = useState("");
 
+  const tokenNoticeId = useId();
+  const isUsdc = token === "USDC";
   const isOwnRepo = connected?.address === addr;
 
-  const submit = useCallback(
-    async (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!connected) return;
-      setBusy(true);
-      setErr("");
-      setTxhash("");
-      try {
-        if (!connected.writable) throw new Error("Switch the wallet to Injective EVM testnet before writing.");
-        if (!repoId) throw new Error("EVM repository has no stable repository ID");
-        if (!provider) throw new Error(`${connected.label} not available`);
-        const hash = await sponsorWithEconomicModule(provider, cfg, repoId, amount, message);
-        setTxhash(hash);
-        setMessage("");
-        await refreshBalance();
-      } catch (e2) {
-        console.error("[sponsor] failed:", e2);
-        setErr(formatError(e2));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [connected, provider, cfg, addr, repo, repoId, amount, message, refreshBalance],
-  );
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!connected || busy || isUsdc) return;
+    setBusy(true);
+    setErr("");
+    setTxhash("");
+    try {
+      if (!connected.writable) throw new Error("Switch the wallet to Injective EVM testnet before writing.");
+      if (!repoId) throw new Error("EVM repository has no stable repository ID");
+      if (!provider) throw new Error(`${connected.label} not available`);
+      const hash = await sponsorWithEconomicModule(provider, cfg, repoId, amount, message);
+      setTxhash(hash);
+      setMessage("");
+      await refreshBalance();
+    } catch (error) {
+      console.error("[sponsor] failed:", error);
+      setErr(formatError(error));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <div className="card sponsor-form">
       <div className="sponsor-form-title">Sponsor this repository</div>
 
-      {!connected ? (
-        <div className="sponsor-connect">
-          <span className="muted">Connect a wallet to sponsor directly in the browser.</span>
-          <button onClick={openWalletModal}>Connect Wallet</button>
-        </div>
-      ) : (
-        <form className="sponsor-fields" onSubmit={submit}>
+      <form className="sponsor-fields" onSubmit={submit}>
+        <div className="sponsor-payment">
+          <Select
+            value={token}
+            disabled={busy}
+            onValueChange={(nextToken) => {
+              setToken(nextToken);
+              setAmount("");
+              setErr("");
+            }}
+          >
+            <SelectTrigger
+              aria-label="Sponsorship token"
+              aria-describedby={tokenNoticeId}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="INJ">INJ</SelectItem>
+              <SelectItem value="USDC">USDC</SelectItem>
+            </SelectContent>
+          </Select>
           <input
             className="field amount"
-            type="number"
-            min="0.0001"
-            step="0.01"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
+            type="text"
             inputMode="decimal"
-            aria-label="amount in INJ"
+            value={amount}
+            placeholder={isUsdc ? "0.000001" : MIN_SPONSOR_INJ}
+            onChange={(event) => setAmount(event.target.value)}
+            aria-label={`Sponsorship amount in ${token}`}
+            disabled={busy || isUsdc}
             required
           />
-          <span className="muted">INJ</span>
-          <input
-            className="field"
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            placeholder="message for the sponsor wall (optional)"
-            maxLength={256}
-            aria-label="sponsor message"
-          />
-          <button type="submit" disabled={busy || !connected.writable}>
+        </div>
+        <input
+          className="field sponsor-message"
+          value={message}
+          onChange={(event) => setMessage(event.target.value)}
+          placeholder="message for the sponsor wall (optional)"
+          maxLength={256}
+          aria-label="sponsor message"
+          disabled={busy || isUsdc}
+        />
+        {connected ? (
+          <button type="submit" disabled={busy || isUsdc || !connected.writable}>
             {busy ? "signing…" : `Sponsor via ${connected.label}`}
           </button>
-          {!connected.writable && <span className="muted">Switch to Injective EVM testnet to write.</span>}
-        </form>
+        ) : (
+          <button type="button" onClick={openWalletModal} disabled={isUsdc}>Connect Wallet</button>
+        )}
+      </form>
+      <p className="muted sponsor-status" id={tokenNoticeId} role="status">
+        {isUsdc ? "Select USDC is only supported for private sponsor." : "Select INJ to sponsor."}
+      </p>
+      {!isUsdc && connected && !connected.writable && (
+        <p className="muted sponsor-status">Switch to Injective EVM testnet to write.</p>
       )}
 
       {isOwnRepo && (

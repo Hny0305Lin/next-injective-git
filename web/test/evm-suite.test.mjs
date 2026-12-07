@@ -61,6 +61,7 @@ import {
   validateRepositoryName,
   updateRepoInfoWithEvm,
 } from "../src/lib/registry.ts";
+import { formatInj, MIN_SPONSOR_INJ } from "../src/lib/chain.ts";
 import { setRevenueSplitsWithEconomicModule, sponsorWithEconomicModule } from "../src/lib/modules.ts";
 import { repositoryPath, suiteRepositoryPath } from "../src/lib/repository-path.ts";
 import {
@@ -685,6 +686,22 @@ test("wallet writes estimate gas and broadcast an explicit legacy transaction at
   const decoded = decodeFunctionData({ abi: MODULE_ABIS.economic, data: sent.data });
   assert.equal(decoded.functionName, "sponsor");
   assert.deepEqual(decoded.args, [REPO_ID, "thanks"]);
+});
+
+test("INJ sponsorship accepts and displays one wei and rejects zero and sub-wei amounts", async () => {
+  const fixture = suiteFixture();
+  const wallet = walletFixture();
+  const amount = "0.000000000000000001";
+  assert.equal(MIN_SPONSOR_INJ, amount);
+  await withFetch(fixture.fetch, async () => {
+    await assert.rejects(sponsorWithEconomicModule(wallet, configured(), REPO_ID, "0", ""), /Enter at least/);
+    await assert.rejects(sponsorWithEconomicModule(wallet, configured(), REPO_ID, `${amount}1`, ""), /18 fractional digits/);
+    assert.equal(wallet.requests.length, 0);
+    await sponsorWithEconomicModule(wallet, configured(), REPO_ID, amount, "minimum");
+  });
+  const sent = wallet.requests.find((request) => request.method === "eth_sendTransaction").params[0];
+  assert.equal(sent.value, "0x1");
+  assert.equal(formatInj("1", "inj"), `${amount} INJ`);
 });
 
 test("repository validators match the Core byte and character rules", () => {
