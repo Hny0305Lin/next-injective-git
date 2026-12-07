@@ -2,6 +2,14 @@
 
 **开始工作前先读 [CLAUDE.md](CLAUDE.md)。项目规则以该文件为准。**
 
+## Windows 可执行文件
+
+- 修改 `web/` 以外的源码后，交付前从仓库根目录执行 `.\cli.ps1`，核验并报告
+  `out/windows-amd64/bin/` 的构建结果。仅修改 Web 或文档时跳过此步骤。
+- 可执行文件统一放到 `out/windows-amd64/bin/`。构建成功后替换上一批产物。
+  根目录 `out/` 整体由 Git 忽略。详见
+  [CLAUDE.md 的 Local Windows Executables](CLAUDE.md#local-windows-executables)。
+
 ## 文档站速查
 
 - 主仓库 `next-injective-git` 维护产品代码和项目规范。

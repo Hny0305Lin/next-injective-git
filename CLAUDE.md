@@ -118,6 +118,25 @@ stay aligned with the English status wording.
   `archive/cosmwasm-v1` never enters site navigation, build dependencies,
   or runtime paths.
 
+## Local Windows Executables
+
+After changing source code outside `web/`, run the following from the
+repository root in PowerShell with Go 1.22 or later before handing off the
+change. Web-only and documentation-only changes skip this build.
+
+```powershell
+.\cli.ps1
+```
+
+The script builds the Go commands under `cli/cmd/` for Windows amd64 and
+places all executables in `out/windows-amd64/bin/`. Each successful build
+replaces the generated `bin/` directory. Verify the output and report the
+result at handoff. Keep the root `out/` tree out of Git and clear obsolete
+local executable artifacts.
+
+Use the applicable source checks below for contract and script changes as
+well. The tagged release build uses its own packaging workflow.
+
 ## Required Checks
 
 ```sh
