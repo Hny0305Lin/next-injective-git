@@ -1,4 +1,5 @@
 .vercel
+/.vite/
 .env*
 !.env.example
 .last-run.json
