@@ -18,8 +18,8 @@ import { decodeEventLog, encodeEventTopics, type Address, type Hex } from "viem"
 import { coreAbi, moderationAbi } from "./abis";
 import { toInjectiveAddress } from "./address";
 import { EVM_LOG_RANGE_LIMIT, logsInSpan, quantity, type RpcLog } from "./activity";
-import { networkProfile, parseSuiteDirectories, type AppConfig } from "./profile";
-import { repoInfoById, resolveRepo } from "./registry";
+import { configuredSuiteDirectories, configForSuite, networkProfile, type AppConfig } from "./profile";
+import { repoInfoById, resolveRepo, type RepoInfo } from "./registry";
 import { rpcRequest, verifySuite, type SuiteBinding } from "./transport";
 
 /** Head window size (blocks) scanned first for immediately usable results. */
@@ -55,7 +55,7 @@ export interface RepoIndexStatus {
 export interface RepoIndexEntry {
   /** Content-addressed repository id; null when only enumerated by contract. */
   repoId: Hex | null;
-  /** Lowercase SuiteDirectory that emitted the indexed events ("" when absorbed). */
+  /** Lowercase SuiteDirectory for the indexed repository. */
   suiteDirectory: string;
   /** Suite protocol version (3 = IPFS, 4 = BYOS). */
   suiteVersion: number;
@@ -158,9 +158,8 @@ export function decodeRepoEvent(log: RpcLog): RepoEvent | null {
 }
 
 
-/** Absorbed entries are keyed per suite generation so same-name v3/v4 repositories coexist. */
-function absorbedKey(owner: string, name: string, suiteVersion: number): string {
-  return `${owner.toLowerCase()}/${name.toLowerCase()}/v${suiteVersion}`;
+export function repoIndexLocatorKey({ owner, name, suiteDirectory }: Pick<RepoIndexEntry, "owner" | "name" | "suiteDirectory">): string {
+  return `${suiteDirectory.toLowerCase()}:${owner.toLowerCase()}/${name.toLowerCase()}`;
 }
 
 function isAhead(entry: RepoIndexEntry, blockNumber: number, logIndex: number): boolean {
@@ -214,25 +213,29 @@ export interface AbsorbedRepo {
   owner: string;
   name: string;
   moderation: string;
-  suiteVersion?: number;
+  suiteDirectory: string;
+  suiteVersion: number;
 }
 
 /** Merge contract-enumerated repositories into the absorbed layer. */
-export function absorbRepos(absorbed: Map<string, RepoIndexEntry>, repos: readonly AbsorbedRepo[], suiteVersion: number): number {
-  let added = 0;
+export function absorbRepos(absorbed: Map<string, RepoIndexEntry>, repos: readonly AbsorbedRepo[]): number {
+  let changed = 0;
   for (const repo of repos) {
     if (!repo.owner || !repo.name) continue;
-    const key = absorbedKey(repo.owner, repo.name, repo.suiteVersion ?? suiteVersion);
+    const key = repoIndexLocatorKey(repo);
     const status = repo.moderation === "frozen" ? 1 : repo.moderation === "delisted" ? 2 : 0;
     const existing = absorbed.get(key);
     if (existing) {
-      existing.status = status;
+      if (existing.status !== status) {
+        existing.status = status;
+        changed += 1;
+      }
       continue;
     }
     absorbed.set(key, {
       repoId: null,
-      suiteDirectory: "",
-      suiteVersion: repo.suiteVersion ?? suiteVersion,
+      suiteDirectory: repo.suiteDirectory.toLowerCase(),
+      suiteVersion: repo.suiteVersion,
       owner: repo.owner,
       name: repo.name,
       status,
@@ -240,9 +243,9 @@ export function absorbRepos(absorbed: Map<string, RepoIndexEntry>, repos: readon
       logIndex: -1,
       createdBlock: 0,
     });
-    added += 1;
+    changed += 1;
   }
-  return added;
+  return changed;
 }
 
 /** Rank and filter index entries for the search box; exact > prefix > substring. */
@@ -291,6 +294,14 @@ export function searchRepoEntries(entries: readonly RepoIndexEntry[], rawQuery: 
 
 export function repoIndexStorageKey(chainId: number): string {
   return `igit.repo-index.v${STORE_VERSION}.${chainId}`;
+}
+
+function configIndexKey(cfg: AppConfig): string {
+  const base = repoIndexStorageKey(cfg.evmChainId);
+  const directories = configuredSuiteDirectories(cfg);
+  const official = networkProfile(cfg).suiteDirectories;
+  if (directories.length === official.length && directories.every((address, index) => address === official[index].address)) return base;
+  return `${base}.${directories.map((address) => address.toLowerCase()).join("|") || "unconfigured"}`;
 }
 
 export function serializeIndex(index: SerializableIndex): string {
@@ -355,7 +366,7 @@ export function parseIndex(raw: string | null): ParsedIndex | null {
       });
     }
     const absorbed = Array.isArray(parsed.absorbed)
-      ? parsed.absorbed.filter(isStoredEntry).map((entry) => ({ ...entry, suiteDirectory: "" }))
+      ? parsed.absorbed.filter(isStoredEntry)
       : [];
     return { shards, absorbed };
   } catch {
@@ -366,11 +377,11 @@ export function parseIndex(raw: string | null): ParsedIndex | null {
 function trimEntries(all: RepoIndexEntry[], shardMaps: Map<string, RepoIndexEntry>[]): RepoIndexEntry[] {
   all.sort((left, right) => right.createdBlock - left.createdBlock);
   const keep = all.slice(0, MAX_ENTRIES);
-  const keepKeys = new Set(keep.map((entry) => `${entry.suiteDirectory}:${entry.repoId ?? absorbedKey(entry.owner, entry.name, entry.suiteVersion)}`));
+  const keepKeys = new Set(keep.map((entry) => entry.repoId ? `${entry.suiteDirectory}:${entry.repoId}` : repoIndexLocatorKey(entry)));
   for (const map of shardMaps) {
     for (const key of [...map.keys()]) {
       const entry = map.get(key);
-      if (!entry || !keepKeys.has(`${entry.suiteDirectory}:${entry.repoId ?? absorbedKey(entry.owner, entry.name, entry.suiteVersion)}`)) {
+      if (!entry || !keepKeys.has(entry.repoId ? `${entry.suiteDirectory}:${entry.repoId}` : repoIndexLocatorKey(entry))) {
         map.delete(key);
       }
     }
@@ -494,17 +505,17 @@ export function mergeEntriesForSearch(
   shardEntries: readonly RepoIndexEntry[],
   absorbedEntries: readonly RepoIndexEntry[],
 ): RepoIndexEntry[] {
-  const absorbedByKey = new Map(absorbedEntries.map((entry) => [absorbedKey(entry.owner, entry.name, entry.suiteVersion), entry]));
+  const absorbedByKey = new Map(absorbedEntries.map((entry) => [repoIndexLocatorKey(entry), entry]));
   const merged: RepoIndexEntry[] = [];
   const seen = new Set<string>();
   for (const entry of shardEntries) {
-    const key = absorbedKey(entry.owner, entry.name, entry.suiteVersion);
+    const key = repoIndexLocatorKey(entry);
     const absorbed = absorbedByKey.get(key);
     merged.push(absorbed ? { ...entry, status: absorbed.status } : entry);
     seen.add(key);
   }
   for (const entry of absorbedEntries) {
-    const key = absorbedKey(entry.owner, entry.name, entry.suiteVersion);
+    const key = repoIndexLocatorKey(entry);
     if (seen.has(key)) continue;
     merged.push(entry);
   }
@@ -526,13 +537,13 @@ export class RepoIndexer {
   private explorerPromise: Promise<ExplorerSourceStatus> | null = null;
 
   constructor(private readonly cfg: AppConfig) {
-    this.key = `${cfg.evmChainId}|${parseSuiteDirectories(cfg.suiteDirectory).join(",")}`;
+    this.key = configIndexKey(cfg);
     this.load();
   }
 
   private load(): void {
-    const configured = parseSuiteDirectories(this.cfg.suiteDirectory);
-    const parsed = parseIndex(browserStorage()?.getItem(repoIndexStorageKey(this.cfg.evmChainId)) ?? null);
+    const configured = configuredSuiteDirectories(this.cfg).map((address) => address.toLowerCase());
+    const parsed = parseIndex(browserStorage()?.getItem(this.key) ?? null);
     if (!parsed) return;
     for (const stored of parsed.shards) {
       if (!configured.includes(stored.directory)) continue;
@@ -546,7 +557,10 @@ export class RepoIndexer {
         entries: new Map(stored.entries.map((entry) => [entry.repoId as string, entry])),
       });
     }
-    this.absorbed = new Map(parsed.absorbed.map((entry) => [absorbedKey(entry.owner, entry.name, entry.suiteVersion), entry]));
+    // Older owner listings lack a SuiteDirectory. Repopulate them from contract reads.
+    this.absorbed = new Map(parsed.absorbed
+      .filter((entry) => configured.includes(entry.suiteDirectory))
+      .map((entry) => [repoIndexLocatorKey(entry), entry]));
   }
 
   private persist(): void {
@@ -560,7 +574,7 @@ export class RepoIndexer {
       raw = serializeIndex({ shards: [...this.shards.values()], absorbed: this.absorbed });
     }
     try {
-      browserStorage()?.setItem(repoIndexStorageKey(this.cfg.evmChainId), raw);
+      browserStorage()?.setItem(this.key, raw);
     } catch {
       // Quota exceeded: keep the index in memory only.
     }
@@ -587,17 +601,18 @@ export class RepoIndexer {
   }
 
   /** Merge contract-enumerated repositories (owner page, connected wallet). */
-  absorbOwnerRepos(repos: readonly AbsorbedRepo[]): void {
-    const added = absorbRepos(this.absorbed, repos, Number(this.statusEntriesDefaultVersion()));
-    if (added > 0) {
+  absorbOwnerRepos(repos: readonly RepoInfo[]): void {
+    const listings = repos.flatMap((repo) => repo.suite_directory && repo.suite_version !== undefined ? [{
+      owner: repo.owner,
+      name: repo.name,
+      moderation: repo.moderation_status,
+      suiteDirectory: repo.suite_directory,
+      suiteVersion: Number(repo.suite_version),
+    }] : []);
+    if (absorbRepos(this.absorbed, listings) > 0) {
       this.persist();
       this.setStatus({ ...this.statusLike(), entries: this.countEntries() });
     }
-  }
-
-  private statusEntriesDefaultVersion(): bigint {
-    const first = this.shards.values().next().value;
-    return first ? BigInt(first.suiteVersion) : 4n;
   }
 
   private statusLike(): { building: boolean; phase: RepoIndexStatus["phase"]; error?: string } {
@@ -614,9 +629,10 @@ export class RepoIndexer {
       const explorer = networkProfile(this.cfg).evmExplorer;
       if (!explorer) return { state: "unavailable", error: "no explorer configured" };
       let applied = 0;
-      for (const directory of parseSuiteDirectories(this.cfg.suiteDirectory)) {
+      for (const address of configuredSuiteDirectories(this.cfg)) {
+        const directory = address.toLowerCase();
         try {
-          const binding = await verifySuite({ ...this.cfg, suiteDirectory: directory });
+          const binding = await verifySuite(configForSuite(this.cfg, directory));
           // The explorer pull may run before the head scan creates the shard;
           // create it on demand so events are never silently dropped.
           let shard = this.shards.get(directory);
@@ -695,9 +711,10 @@ export class RepoIndexer {
       const latest = quantity(await rpcRequest<Hex>(this.cfg, "eth_blockNumber"));
       const safe = latest > BigInt(REPO_INDEX_CONFIRMATIONS) ? latest - BigInt(REPO_INDEX_CONFIRMATIONS) : 0n;
       const recentFrom = latest > BigInt(REPO_INDEX_RECENT_WINDOW) ? latest - BigInt(REPO_INDEX_RECENT_WINDOW) : 0n;
-      for (const directory of parseSuiteDirectories(this.cfg.suiteDirectory)) {
+      for (const address of configuredSuiteDirectories(this.cfg)) {
+        const directory = address.toLowerCase();
         try {
-          const binding = await verifySuite({ ...this.cfg, suiteDirectory: directory });
+          const binding = await verifySuite(configForSuite(this.cfg, directory));
           let shard = this.shards.get(directory);
           if (!shard) {
             shard = {
@@ -779,7 +796,7 @@ export class RepoIndexer {
   private async historyTick(): Promise<void> {
     const before = this.countEntries();
     await Promise.all([...this.shards.values()].map(async (shard) => {
-      const binding = await verifySuite({ ...this.cfg, suiteDirectory: shard.directory }).catch(() => null);
+      const binding = await verifySuite(configForSuite(this.cfg, shard.directory)).catch(() => null);
       if (!binding || shard.walkNext < shard.walkFloor) return;
       // One wide scan per round; scan() splits it into RPC-sized chunks and
       // queries several of them concurrently.
@@ -819,12 +836,15 @@ export async function resolveEntryTarget(
   cfg: AppConfig,
   entry: RepoIndexEntry,
 ): Promise<{ owner: string; name: string }> {
+  const directory = configuredSuiteDirectories(cfg).find((address) => address.toLowerCase() === entry.suiteDirectory);
+  if (!directory) return { owner: entry.owner, name: entry.name };
+  const suiteCfg = configForSuite(cfg, directory);
   try {
     if (entry.repoId) {
-      const info = await repoInfoById({ ...cfg, suiteDirectory: entry.suiteDirectory }, entry.repoId);
+      const info = await repoInfoById(suiteCfg, entry.repoId);
       if (info.owner && info.name) return { owner: info.owner, name: info.name };
     } else {
-      const resolved = await resolveRepo(cfg, entry.owner, entry.name);
+      const resolved = await resolveRepo(suiteCfg, entry.owner, entry.name);
       if (resolved.info.owner && resolved.info.name) {
         return { owner: resolved.info.owner, name: resolved.info.name };
       }
@@ -839,7 +859,7 @@ const sharedIndexers = new Map<string, RepoIndexer>();
 
 /** One indexer per (chain, configured directories) pair for the app lifetime. */
 export function repoIndexShared(cfg: AppConfig): RepoIndexer {
-  const key = `${cfg.evmChainId}|${parseSuiteDirectories(cfg.suiteDirectory).join(",")}`;
+  const key = configIndexKey(cfg);
   let indexer = sharedIndexers.get(key);
   if (!indexer) {
     indexer = new RepoIndexer(cfg);

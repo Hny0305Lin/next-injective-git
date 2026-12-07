@@ -1,7 +1,9 @@
+import { suiteRepositoryPath } from "../lib/repository-path";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Activity, Archive as ArchiveIcon, BookOpen, ChevronDown, ExternalLink, Gauge, GitFork, HardDrive, LayoutDashboard, LoaderCircle, Map as MapIcon, Settings as SettingsIcon, User } from "lucide-react";
 import {
+  repoIndexLocatorKey,
   repoIndexShared,
   resolveEntryTarget,
   searchRepoEntries,
@@ -28,6 +30,7 @@ interface OwnerRepoRow {
   name: string;
   status: number;
   suiteVersion: number;
+  suiteDirectory: string;
 }
 
 interface OwnerMatch {
@@ -45,7 +48,7 @@ type ArchiveState =
 /** Rendered state cached per query so returning from a repository page is instant. */
 interface SearchSnapshot {
   ownerMatch: OwnerMatch | null;
-  exact: { owner: string; name: string } | null;
+  exact: Pick<RepoInfo, "owner" | "name" | "suite_version" | "suite_directory"> | null;
   archive: ArchiveState;
   archiveOpen: boolean;
   savedAt: number;
@@ -144,10 +147,11 @@ export default function SearchPage() {
     : query;
   const cfg = useMemo(() => loadConfig(), []);
   const [status, setStatus] = useState<RepoIndexStatus | null>(null);
-const boot = query ? searchSnapshots.get(query) : undefined;
+  const snapshotKey = `${repoIndexShared(cfg).key}:${query}`;
+  const boot = query ? searchSnapshots.get(snapshotKey) : undefined;
   const bootFresh = boot !== undefined && Date.now() - boot.savedAt < SEARCH_SNAPSHOT_TRUST_MS;
   const [ownerMatch, setOwnerMatch] = useState<OwnerMatch | null>(bootFresh ? boot.ownerMatch : null);
-  const [exact, setExact] = useState<{ owner: string; name: string } | null>(bootFresh ? boot.exact : null);
+  const [exact, setExact] = useState<Pick<RepoInfo, "owner" | "name" | "suite_version" | "suite_directory"> | null>(bootFresh ? boot.exact : null);
   const [probing, setProbing] = useState(false);
   const [opening, setOpening] = useState<string | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(bootFresh ? boot.archiveOpen : false);
@@ -170,7 +174,7 @@ const boot = query ? searchSnapshots.get(query) : undefined;
     if (firstRun.current) {
       firstRun.current = false;
     } else {
-      const cached = searchSnapshots.get(query);
+      const cached = searchSnapshots.get(snapshotKey);
       const fresh = cached !== undefined && Date.now() - cached.savedAt < SEARCH_SNAPSHOT_TRUST_MS;
       setOwnerMatch(fresh ? cached.ownerMatch : null);
       setExact(fresh ? cached.exact : null);
@@ -191,7 +195,7 @@ const boot = query ? searchSnapshots.get(query) : undefined;
           const namePart = probeText.slice(slash + 1);
           try {
             const resolved = await resolveRepo(cfg, ownerPart, namePart);
-            if (!cancelled) setExact({ owner: resolved.info.owner, name: resolved.info.name });
+            if (!cancelled) setExact(resolved.info);
           } catch {
             // Not an exact repository; fall through to keyword results.
           }
@@ -205,12 +209,7 @@ const boot = query ? searchSnapshots.get(query) : undefined;
         const repos = await listRepos(cfg, address);
         if (cancelled) return;
         // A resolved owner enriches the index with their repositories.
-        repoIndexShared(cfg).absorbOwnerRepos(repos.map((repo) => ({
-          owner: repo.owner,
-          name: repo.name,
-          moderation: repo.moderation_status,
-          suiteVersion: repo.suite_version != null ? Number(repo.suite_version) : undefined,
-        })));
+        repoIndexShared(cfg).absorbOwnerRepos(repos);
         if (!cancelled) {
           setOwnerMatch({
             address,
@@ -220,6 +219,7 @@ const boot = query ? searchSnapshots.get(query) : undefined;
               name: repo.name,
               status: moderationToStatus(repo.moderation_status),
               suiteVersion: repo.suite_version != null ? Number(repo.suite_version) : 4,
+              suiteDirectory: repo.suite_directory ?? cfg.suiteDirectory,
             })),
           });
         }
@@ -232,7 +232,7 @@ const boot = query ? searchSnapshots.get(query) : undefined;
     return () => {
       cancelled = true;
     };
-  }, [query, cfg]);
+  }, [query, cfg, probeText, snapshotKey]);
 
   // The V1 archive section expands in place: results load below the EVM
   // results without ever navigating to the archive pages.
@@ -281,7 +281,7 @@ const boot = query ? searchSnapshots.get(query) : undefined;
     const hits = scope
       ? scopedRepoEntries(repoIndexShared(cfg).entries, scope, 50)
       : searchRepoEntries(repoIndexShared(cfg).entries, query, 50);
-    const seen = new Set(hits.map((entry) => `${entry.owner}/${entry.name}/v${entry.suiteVersion}`));
+    const seen = new Set(hits.map(repoIndexLocatorKey));
     const ownerRows: RepoIndexEntry[] = [];
     for (const repo of ownerMatch?.repos ?? []) {
       if (scope) {
@@ -292,12 +292,12 @@ const boot = query ? searchSnapshots.get(query) : undefined;
         const keywords = scope.keywords.trim().toLowerCase();
         if (keywords && !repo.name.toLowerCase().includes(keywords)) continue;
       }
-      const key = `${repo.owner}/${repo.name}/v${repo.suiteVersion}`;
+      const key = repoIndexLocatorKey(repo);
       if (seen.has(key)) continue;
       seen.add(key);
       ownerRows.push({
         repoId: null,
-        suiteDirectory: "",
+        suiteDirectory: repo.suiteDirectory,
         suiteVersion: repo.suiteVersion,
         owner: repo.owner,
         name: repo.name,
@@ -321,16 +321,16 @@ const boot = query ? searchSnapshots.get(query) : undefined;
       const oldest = searchSnapshots.keys().next().value;
       if (oldest !== undefined) searchSnapshots.delete(oldest);
     }
-    searchSnapshots.set(query, { ownerMatch, exact, archive, archiveOpen, savedAt: Date.now() });
-  }, [query, ownerMatch, exact, archive, archiveOpen, probing]);
+    searchSnapshots.set(snapshotKey, { ownerMatch, exact, archive, archiveOpen, savedAt: Date.now() });
+  }, [query, snapshotKey, ownerMatch, exact, archive, archiveOpen, probing]);
 
   const open = async (entry: RepoIndexEntry) => {
-    setOpening(`${entry.suiteDirectory}:${entry.repoId ?? entry.name}`);
+    setOpening(entry.repoId ? `${entry.suiteDirectory}:${entry.repoId}` : repoIndexLocatorKey(entry));
     const { owner, name } = await resolveEntryTarget(cfg, entry);
     // Opened repositories feed the global search box's Repos section.
     recordSearchHistory("repos", `${owner}/${name}`);
     setOpening(null);
-    nav(`/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`);
+    nav(suiteRepositoryPath(owner, name, entry.suiteVersion, entry.suiteDirectory));
   };
 
   return (
@@ -392,7 +392,7 @@ const boot = query ? searchSnapshots.get(query) : undefined;
         <button
           type="button"
           className="card search-exact-card"
-          onClick={() => nav(`/${encodeURIComponent(exact.owner)}/${encodeURIComponent(exact.name)}`)}
+          onClick={() => nav(suiteRepositoryPath(exact.owner, exact.name, exact.suite_version, exact.suite_directory))}
         >
           <GitFork size={15} aria-hidden="true" />
           <span>
@@ -424,7 +424,7 @@ const boot = query ? searchSnapshots.get(query) : undefined;
         role="list"
       >
         {results.map((entry) => {
-          const key = `${entry.suiteDirectory}:${entry.repoId ?? `${entry.owner}/${entry.name}/v${entry.suiteVersion}`}`;
+          const key = entry.repoId ? `${entry.suiteDirectory}:${entry.repoId}` : repoIndexLocatorKey(entry);
           return (
             <button
               key={key}

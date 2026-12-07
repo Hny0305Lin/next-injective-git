@@ -38,6 +38,7 @@ export default function TreeView({
   current,
   path,
   base,
+  search,
 }: {
   cfg: AppConfig;
   store: RepoStore;
@@ -45,6 +46,7 @@ export default function TreeView({
   current: RefInfo;
   path: string;
   base: string;
+  search: string;
 }) {
   const nav = useNavigate();
   const { ready, status, err } = useLoadedRef(cfg, store, current);
@@ -79,7 +81,7 @@ export default function TreeView({
   }, [ready, path, current.commit_sha, store]);
 
   const crumbs = path.split("/").filter(Boolean);
-  const dirLink = (p: string) => `${base}/tree/${encodeURIComponent(short)}${p ? "/" + p : ""}`;
+  const dirLink = (p: string) => `${base}/tree/${encodeURIComponent(short)}${p ? "/" + p : ""}${search}`;
 
   const headMsg = head ? head.message.split("\n")[0] : "";
   const headTime = head?.timestamp ? new Date(head.timestamp * 1000).toLocaleString() : "";
@@ -90,7 +92,7 @@ export default function TreeView({
         <MemoizedRefSelect
           refs={refs}
           value={short}
-          onChange={(s) => nav(`${base}/tree/${encodeURIComponent(s)}`)}
+          onChange={(s) => nav(`${base}/tree/${encodeURIComponent(s)}${search}`)}
         />
         <span className="crumbs">
           <Link to={dirLink("")}>{repoNameFromBase(base)}</Link>
@@ -134,7 +136,7 @@ export default function TreeView({
               const to =
                 it.type === "tree"
                   ? dirLink(p)
-                  : `${base}/blob/${encodeURIComponent(short)}/${p}`;
+                  : `${base}/blob/${encodeURIComponent(short)}/${p}${search}`;
               return (
                 <Link className="row" key={it.oid + it.name} to={to} role="listitem">
                   <span className="icon">

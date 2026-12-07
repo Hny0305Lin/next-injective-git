@@ -48,6 +48,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/toolti
 import { Button } from "../components/ui/button";
 import {
   CONFIG_CHANGED_EVENT,
+  configuredSuiteDirectories,
   isSuiteDirectoryConfigured,
   loadConfig,
   networkProfile,
@@ -110,15 +111,6 @@ const IPFS_GATEWAY_IDS = PUBLIC_IPFS_GATEWAYS.map((gateway) => gateway.id) as Ip
 // trust-root card and the sidebar logo stay identical.
 function EthereumMark({ size = 16 }: { size?: number | string }) {
   return <IconifyIcon icon="mdi:ethereum" width={size} height={size} aria-hidden="true" />;
-}
-
-// Splits the configured SuiteDirectory list while preserving each address as
-// written, so explorer links stay byte-identical to the published profile.
-function suiteDirectoryCandidates(value: string): string[] {
-  return value
-    .split(/[;,]/)
-    .map((entry) => entry.trim())
-    .filter((entry) => /^0x[0-9a-fA-F]{40}$/.test(entry));
 }
 
 function initialIpfsSnapshot(): Record<IpfsGatewayId, IpfsGatewaySnapshot> {
@@ -240,7 +232,7 @@ export default function Monitor() {
     // links the address that actually belongs to its suite generation.
     const directoriesPromise = (async () => {
       const reads = await Promise.allSettled(
-        suiteDirectoryCandidates(cfg.suiteDirectory).map(async (address) => ({
+        configuredSuiteDirectories(cfg).map(async (address) => ({
           address,
           version: await readSuiteVersion(cfg, address),
         })),

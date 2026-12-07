@@ -314,11 +314,36 @@ test.describe('Visual Regression', () => {
     await page.waitForTimeout(5000); // Wait for data to load
     await expect(page).toHaveScreenshot('monitor-page.png', { fullPage: true });
   });
+});
 
-  test('should match settings page snapshot', async ({ page }) => {
+test.describe('SuiteDirectory settings', () => {
+  test('should save independent switches and rename a custom SuiteDirectory while typing', async ({ page }) => {
+    const chooser = page.getByRole('switch', { name: 'Choose SuiteDirectory' });
+    const v4 = page.getByRole('switch', { name: 'EVM V4', exact: true });
+    const v3 = page.getByRole('switch', { name: 'EVM V2/V3', exact: true });
+
     await page.goto('/settings');
-    await page.waitForTimeout(2000);
-    await expect(page).toHaveScreenshot('settings-page.png', { fullPage: true });
+    await chooser.click({ button: 'right' });
+    await expect(v4).toBeChecked();
+    await expect(v3).toBeChecked();
+    await v4.click();
+    await page.getByRole('button', { name: 'Save settings' }).click();
+    await expect(page.getByText('Suite settings saved', { exact: true })).toBeVisible();
+
+    await page.reload();
+    await chooser.press('Space');
+    await expect(v4).not.toBeChecked();
+    await expect(v3).toBeChecked();
+    await page.getByRole('button', { name: 'Add SuiteDirectory' }).click();
+    const customSuite = page.getByRole('group', { name: 'User 1' });
+    await expect(customSuite.getByLabel('Address')).toBeEditable();
+    const name = page.getByRole('textbox', { name: /^Name / });
+    const fullName = '测'.repeat(15) + '👩‍💻';
+    await name.fill(fullName + '试');
+    await expect(name).toHaveValue(fullName);
+    await expect(page.getByRole('group', { name: fullName, exact: true })).toBeVisible();
+    await name.clear();
+    await expect(customSuite).toBeVisible();
   });
 });
 

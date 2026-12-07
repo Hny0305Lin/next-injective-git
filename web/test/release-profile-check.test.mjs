@@ -11,10 +11,10 @@ const execFileAsync = promisify(execFile);
 const profileUrl = new URL("../src/lib/profile.ts", import.meta.url);
 const checkerUrl = new URL("../scripts/release-profile-check.mjs", import.meta.url);
 
-function fixture({ defaultProfile = "injective-testnet", directory = "" } = {}) {
+function fixture({ defaultProfile = "injective-testnet", directories = [] } = {}) {
   return `
     const NETWORK_PROFILES = {
-      "injective-testnet": { id: "injective-testnet", suiteDirectory: ${JSON.stringify(directory)} },
+      "injective-testnet": { id: "injective-testnet", suiteDirectories: ${JSON.stringify(directories)} },
     };
     const DEFAULT_PROFILE = ${JSON.stringify(defaultProfile)};
   `;
@@ -43,14 +43,14 @@ test("release profile gate rejects a missing default", () => {
 
 test("release profile gate rejects a Directory before evidence approval", () => {
   assert.throws(
-    () => validateReleaseProfileSource(fixture({ directory: "0x1111111111111111111111111111111111111111" })),
-    /must contain only approved deployment addresses/,
+    () => validateReleaseProfileSource(fixture({ directories: [{ name: "Suite", address: "0x1111111111111111111111111111111111111111" }] })),
+    /must contain only named, unique, approved deployment addresses/,
   );
 });
 
 test("release profile gate requires a static Directory field", () => {
   const source = `
-    const inherited = { suiteDirectory: "" };
+    const inherited = { suiteDirectories: [] };
     const NETWORK_PROFILES = { "injective-testnet": { ...inherited } };
     const DEFAULT_PROFILE = "injective-testnet";
   `;

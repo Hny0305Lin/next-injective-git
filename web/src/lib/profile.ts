@@ -1,11 +1,16 @@
 export type NetworkProfileId = "injective-testnet";
 
+interface OfficialSuite {
+  name: string;
+  address: string;
+}
+
 export interface NetworkProfile {
   id: NetworkProfileId;
   label: string;
   evmChainId: number;
   evmRpc: string;
-  suiteDirectory: string;
+  suiteDirectories: readonly OfficialSuite[];
   ipfsGateway: string;
   evmExplorer: string;
 }
@@ -15,130 +20,188 @@ export interface AppConfig {
   evmChainId: number;
   evmRpc: string;
   suiteDirectory: string;
+  /** Other enabled directories included in discovery and browsing. */
+  additionalSuiteDirectories?: readonly string[];
   ipfsGateway: string;
   /** Verified suite protocol version (3n IPFS, 4n BYOS). Set after verifySuite. */
   evmSuiteVersion?: bigint;
 }
 
-// A built-in address is added only after deployment evidence has passed the
-// release gate. Both verified on-chain SuiteDirectory deployments (v4 and v3)
-// are built in since the successor cutover; an empty list is only for
-// pre-cutover builds, which must fail closed.
+// Release evidence gates additions. The first directory is the default for
+// new repositories. An empty list leaves the profile unconfigured.
 export const NETWORK_PROFILES: Record<NetworkProfileId, NetworkProfile> = {
   "injective-testnet": {
     id: "injective-testnet",
     label: "Injective Testnet",
     evmChainId: 1439,
     evmRpc: "https://k8s.testnet.json-rpc.injective.network/",
-    suiteDirectory: "0xf987396475d0a4c96b722e993a95d8720a6292ad,0xf8844F90887731FFd607E1f59e39a3918F6eAb35",
+    suiteDirectories: [
+      { name: "EVM V4", address: "0xf987396475d0a4c96b722e993a95d8720a6292ad" },
+      { name: "EVM V2/V3", address: "0xf8844F90887731FFd607E1f59e39a3918F6eAb35" },
+    ],
     ipfsGateway: "https://igit-hk.haohanyh.ovh",
     evmExplorer: "https://testnet.blockscout.injective.network",
   },
 };
 
 export const DEFAULT_PROFILE: NetworkProfileId = "injective-testnet";
-const LS_KEY = "igit-web-config";
 export const CONFIG_CHANGED_EVENT = "igit-config-changed";
 
 export function isSuiteDirectoryConfigured(value: string): boolean {
-  // Accepts a single address or a comma-separated list of addresses.
-  return value.split(",").every((s) => {
-    const t = s.trim();
-    return t === "" || /^0x[0-9a-fA-F]{40}$/.test(t);
-  }) && value.trim() !== "";
+  return /^0x[0-9a-fA-F]{40}$/.test(value) && !/^0x0{40}$/.test(value);
 }
 
-/** Parse a comma-separated SuiteDirectory string into validated addresses. */
-export function parseSuiteDirectories(value: string): string[] {
-  return value
-    .split(/[;,]/)
-    .map((s) => s.trim())
-    .filter((s) => /^0x[0-9a-fA-F]{40}$/.test(s))
-    .map((s) => s.toLowerCase());
+export function configuredSuiteDirectories(cfg: AppConfig): readonly string[] {
+  if (!isSuiteDirectoryConfigured(cfg.suiteDirectory)) return [];
+  return [cfg.suiteDirectory, ...(cfg.additionalSuiteDirectories ?? [])];
 }
 
-// Loopback, `.localhost`/`.local`, and RFC1918 LAN hosts are the only origins
-// treated as a local deployment. A public origin (igit.xyz, a preview URL, or
-// anything else) must not let a visitor point the app at an arbitrary Suite,
-// so the Settings form there is read-only and copy-only.
-export function isLocalDeploymentHost(hostname: string): boolean {
-  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
-  if (!host) return true; // file:// and similar origins expose no hostname.
-  if (host === "localhost" || host.endsWith(".localhost")) return true;
-  if (host === "::1" || host === "0.0.0.0") return true;
-  if (host.endsWith(".local")) return true;
-  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (!ipv4) return false;
-  const [a, b] = ipv4.slice(1).map(Number);
-  if ([a, ...ipv4.slice(2).map(Number)].some((part) => part > 255)) return false;
-  if (a === 127) return true;
-  if (a === 10) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  return false;
+export function configForSuite(cfg: AppConfig, suiteDirectory: string): AppConfig {
+  return { ...cfg, suiteDirectory, additionalSuiteDirectories: undefined, evmSuiteVersion: undefined };
 }
 
-export function isLocalDeployment(): boolean {
-  if (typeof window === "undefined" || !window.location) return false;
-  return isLocalDeploymentHost(window.location.hostname);
+export function canCustomizeSuites(
+  hostname = typeof window === "undefined" ? "" : window.location.hostname,
+): boolean {
+  const host = hostname.trim().toLowerCase().replace(/\.+$/, "");
+  return host !== "" && host !== "igit.xyz" && !host.endsWith(".igit.xyz");
 }
 
 export function configForProfile(profile: NetworkProfileId = DEFAULT_PROFILE): AppConfig {
   const selected = NETWORK_PROFILES[profile] ?? NETWORK_PROFILES[DEFAULT_PROFILE];
+  const [primary, ...additional] = selected.suiteDirectories;
   return {
     profile: selected.id,
     evmChainId: selected.evmChainId,
     evmRpc: selected.evmRpc,
-    suiteDirectory: selected.suiteDirectory,
+    suiteDirectory: primary?.address ?? "",
+    additionalSuiteDirectories: additional.map(({ address }) => address),
     ipfsGateway: selected.ipfsGateway,
   };
 }
 
-export function loadConfig(): AppConfig {
-  try {
-    const saved = JSON.parse(localStorage.getItem(LS_KEY) ?? "null") as {
-      profile?: unknown;
-      suiteDirectory?: unknown;
-    } | null;
-    if (saved?.profile === "injective-testnet") {
-      const cfg = configForProfile(saved.profile);
-      if (typeof saved.suiteDirectory === "string" && isSuiteDirectoryConfigured(saved.suiteDirectory)) {
-        // Auto-upgrade stale overrides: if the saved address is one of the
-        // built-in addresses (user saved it from a previous release), replace
-        // it with the current built-in list. Custom addresses pass through as-is.
-        const PREVIOUS_DEFAULTS = new Set(["0xf8844F90887731FFd607E1f59e39a3918F6eAb35"]);
-        const savedAddr = saved.suiteDirectory.trim();
-        if (PREVIOUS_DEFAULTS.has(savedAddr)) {
-          cfg.suiteDirectory = cfg.suiteDirectory || savedAddr; // use current built-in
-        } else {
-          cfg.suiteDirectory = savedAddr;
-        }
-      } else if (isLocalDeployment() && !cfg.suiteDirectory) {
-        cfg.suiteDirectory = "0xf8844F90887731FFd607E1f59e39a3918F6eAb35";
-      }
-      return cfg;
-    }
-  } catch {
-    // Malformed and legacy settings are replaced by the fail-closed profile.
-  }
-  const cfg = configForProfile();
-  if (isLocalDeployment() && !cfg.suiteDirectory) {
-    cfg.suiteDirectory = "0xf8844F90887731FFd607E1f59e39a3918F6eAb35";
-  }
-  return cfg;
+export interface CustomSuite {
+  id: number;
+  name: string;
+  address: string;
+  enabled: boolean;
 }
 
-export function saveConfig(cfg: AppConfig): void {
-  const suiteDirectory = cfg.suiteDirectory.trim();
-    const addresses = suiteDirectory.split(",").map((s: string) => s.trim()).filter(Boolean);
-    if (addresses.length > 0 && !addresses.every((a: string) => isSuiteDirectoryConfigured(a))) {
-    throw new Error("SuiteDirectory must be a 0x-prefixed EVM address");
+export interface SuitePreferences {
+  disabledOfficialSuites: string[];
+  customSuites: CustomSuite[];
+}
+
+const LEGACY_KEY = "igit-web-config";
+export const MAX_SUITE_NAME_LENGTH = 16;
+const suiteNameSegmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : undefined;
+
+export function limitSuiteName(value: string): string {
+  if (!suiteNameSegmenter) return [...value].slice(0, MAX_SUITE_NAME_LENGTH).join("");
+  let count = 0;
+  for (const { index } of suiteNameSegmenter.segment(value)) {
+    if (count === MAX_SUITE_NAME_LENGTH) return value.slice(0, index);
+    count += 1;
   }
-  localStorage.setItem(LS_KEY, JSON.stringify({
-    profile: cfg.profile,
-    ...(suiteDirectory ? { suiteDirectory } : {}),
-  }));
-  if (typeof window !== "undefined") window.dispatchEvent(new Event(CONFIG_CHANGED_EVENT));
+  return value;
+}
+
+export function customSuiteDisplayName(id: number, name: string): string {
+  return limitSuiteName(name.trim()).trimEnd() || `User ${id}`;
+}
+
+export function defaultSuitePreferences(): SuitePreferences {
+  return { disabledOfficialSuites: [], customSuites: [] };
+}
+
+export function normalizeSuitePreferences(profile: NetworkProfileId, preferences: SuitePreferences): SuitePreferences {
+  const official = NETWORK_PROFILES[profile].suiteDirectories;
+  const addresses = new Set(official.map(({ address }) => address.toLowerCase()));
+  const ids = new Set<number>();
+  const disabled = new Set(preferences.disabledOfficialSuites.map((address) => address.toLowerCase()));
+  const disabledOfficialSuites = official.filter(({ address }) => disabled.has(address.toLowerCase())).map(({ address }) => address);
+  const customSuites = preferences.customSuites.map(({ id, name, address, enabled }) => {
+    if (!Number.isSafeInteger(id) || id < 1 || ids.has(id) || typeof enabled !== "boolean") throw new Error("Invalid custom Suite entry.");
+    ids.add(id);
+    const label = customSuiteDisplayName(id, name);
+    const normalized = address.trim().toLowerCase();
+    if (!isSuiteDirectoryConfigured(normalized)) throw new Error(`${label}: enter one nonzero 0x-prefixed EVM address.`);
+    if (addresses.has(normalized)) throw new Error(`${label}: this SuiteDirectory address is already listed.`);
+    addresses.add(normalized);
+    return { id, name: label, address: normalized, enabled };
+  });
+  return { disabledOfficialSuites, customSuites };
+}
+
+function preferenceCookie(profile: NetworkProfileId): string {
+  return `igit-suite-${profile}`;
+}
+
+function readSuiteCookie(profile: NetworkProfileId): string | undefined {
+  const prefix = `${preferenceCookie(profile)}=`;
+  return document.cookie.split(";").map((part) => part.trim()).find((part) => part.startsWith(prefix))?.slice(prefix.length);
+}
+
+function legacySuitePreferences(profile: NetworkProfileId): SuitePreferences {
+  const defaults = defaultSuitePreferences();
+  const saved = JSON.parse(localStorage.getItem(LEGACY_KEY) ?? "null");
+  if (saved?.profile !== profile || typeof saved.suiteDirectory !== "string") return defaults;
+  const addresses = [...new Set<string>(saved.suiteDirectory.split(",").map((part: string) => part.trim().toLowerCase()).filter(Boolean))];
+  if (!addresses.every(isSuiteDirectoryConfigured)) return defaults;
+  const official = NETWORK_PROFILES[profile].suiteDirectories;
+  const customSuites = addresses.filter((address) => !official.some((suite) => suite.address.toLowerCase() === address))
+    .map((address, index) => ({ id: index + 1, name: `User ${index + 1}`, address, enabled: true }));
+  if (!customSuites.length) return defaults;
+  const disabledOfficialSuites = official.filter(({ address }) => !addresses.includes(address.toLowerCase())).map(({ address }) => address);
+  return { disabledOfficialSuites, customSuites };
+}
+
+export function loadSuitePreferences(profile: NetworkProfileId): SuitePreferences {
+  if (!canCustomizeSuites()) return defaultSuitePreferences();
+  try {
+    const cookie = readSuiteCookie(profile);
+    if (cookie === undefined) return legacySuitePreferences(profile);
+    const saved = JSON.parse(decodeURIComponent(cookie));
+    if (Array.isArray(saved?.customSuites)) {
+      if (Array.isArray(saved.disabledOfficialSuites)) return normalizeSuitePreferences(profile, saved);
+      if (typeof saved.enabled === "boolean" && typeof saved.selection === "string") {
+        const { enabled, selection } = saved;
+        return normalizeSuitePreferences(profile, {
+          disabledOfficialSuites: enabled
+            ? NETWORK_PROFILES[profile].suiteDirectories.filter(({ address }) => address.toLowerCase() !== selection.toLowerCase()).map(({ address }) => address)
+            : [],
+          customSuites: (saved.customSuites as Omit<CustomSuite, "enabled">[]).map((suite) => ({
+            ...suite, enabled: enabled && String(suite.id) === selection,
+          })),
+        });
+      }
+    }
+  } catch {
+    // Unavailable storage or invalid settings leave the official profile active.
+  }
+  return defaultSuitePreferences();
+}
+
+export function loadConfig(): AppConfig {
+  const cfg = configForProfile();
+  const preferences = loadSuitePreferences(cfg.profile);
+  const [primary, ...additional] = [
+    ...configuredSuiteDirectories(cfg).filter((address) => !preferences.disabledOfficialSuites.includes(address)),
+    ...preferences.customSuites.filter(({ enabled }) => enabled).map(({ address }) => address),
+  ];
+  return { ...cfg, suiteDirectory: primary ?? "", additionalSuiteDirectories: additional };
+}
+
+export function saveSuitePreferences(profile: NetworkProfileId, preferences: SuitePreferences): void {
+  if (!canCustomizeSuites()) throw new Error("Suite settings are locked on this deployment.");
+  const normalized = normalizeSuitePreferences(profile, preferences);
+  const value = encodeURIComponent(JSON.stringify(normalized));
+  const cookie = `${preferenceCookie(profile)}=${value}`;
+  if (cookie.length > 3800) throw new Error("Suite settings exceed the browser cookie limit. Shorten names or remove entries.");
+  const secure = window.location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${cookie}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
+  if (readSuiteCookie(profile) !== value) throw new Error("The browser could not save the Suite settings cookie.");
+  window.dispatchEvent(new Event(CONFIG_CHANGED_EVENT));
 }
 
 export function networkProfile(cfg: AppConfig): NetworkProfile {

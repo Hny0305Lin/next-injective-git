@@ -1,3 +1,4 @@
+import { suiteRepositoryPath } from "./lib/repository-path";
 import {
   Activity,
   AlertTriangle,
@@ -240,12 +241,7 @@ export default function App() {
     listRepos(cfg, address)
       .then((repos) => {
         if (cancelled) return;
-        repoIndexShared(cfg).absorbOwnerRepos(repos.map((repo) => ({
-          owner: repo.owner,
-          name: repo.name,
-          moderation: repo.moderation_status,
-          suiteVersion: repo.suite_version != null ? Number(repo.suite_version) : undefined,
-        })));
+        repoIndexShared(cfg).absorbOwnerRepos(repos);
       })
       .catch(() => {
         // Enumeration is best-effort; search keeps its other sources.
@@ -344,7 +340,7 @@ export default function App() {
     // The index is navigation-only; the contract read is authoritative.
     const { owner, name } = await resolveEntryTarget(cfg, entry);
     setHistory(recordSearchHistory("repos", `${owner}/${name}`));
-    nav(`/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`);
+    nav(suiteRepositoryPath(owner, name, entry.suiteVersion, entry.suiteDirectory));
     setSearchOpen(false);
     setRepoResults([]);
     setHighlight(-1);

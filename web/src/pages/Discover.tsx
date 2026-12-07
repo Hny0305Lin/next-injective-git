@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, Copy, Database, ExternalLink, GitBranch, LoaderCircle, Search, SlidersHorizontal } from "lucide-react";
 import { Link } from "react-router-dom";
+import { suiteRepositoryPath } from "../lib/repository-path";
 import { ContractTypeBadge } from "../components/ContractTypeBadge";
 import { PublicDirectoryHero } from "../components/PublicDirectoryHero";
 import { showToast } from "../components/Toast";
-import { formatError, isSuiteDirectoryConfigured, loadConfig, timeAgo } from "../lib/chain";
+import { configForSuite, formatError, isSuiteDirectoryConfigured, loadConfig, timeAgo } from "../lib/chain";
 import { filterDiscoverRepositories, pageDiscoverRepositories, type DiscoverRepository, type DiscoverStatus, type DiscoverSuiteVersion } from "../lib/discover";
 import { repoIndexShared, type RepoIndexStatus } from "../lib/repo-index";
 import { repoInfoById } from "../lib/registry";
@@ -24,7 +25,7 @@ async function hydratePublicRepositories(cfg: ReturnType<typeof loadConfig>, ind
       const entry = candidates[cursor++];
       if (!entry.repoId) continue;
       try {
-        const info = await repoInfoById({ ...cfg, suiteDirectory: entry.suiteDirectory }, entry.repoId);
+        const info = await repoInfoById(configForSuite(cfg, entry.suiteDirectory), entry.repoId);
         rows.push({ ...info, source: "evm-suite-events", repo_id: entry.repoId, suite_directory: entry.suiteDirectory });
       } catch {
         failures += 1;
@@ -99,7 +100,7 @@ export default function Discover() {
   const indexedCount = repoIndexShared(cfg).publicEntries.length;
   const copyClone = async (row: DiscoverRepository) => {
     const command = `igit clone igit://${row.owner}/${row.name}`;
-    try { await navigator.clipboard.writeText(command); setCopied(row.repo_id); showToast("Command copied"); window.setTimeout(() => setCopied((value) => value === row.repo_id ? null : value), 1500); }
+    try { await navigator.clipboard.writeText(command); setCopied(`${row.suite_directory}:${row.repo_id}`); showToast("Command copied"); window.setTimeout(() => setCopied((value) => value === row.repo_id ? null : value), 1500); }
     catch { showToast("Could not copy clone command"); }
   };
 
@@ -119,7 +120,7 @@ export default function Discover() {
       {state === "unconfigured" && <div className="surface-panel empty-state"><Database size={22} /><h3>Public discovery is not configured</h3><p>This client has no configured SuiteDirectory. Add a verified Directory in Settings before reading repository data.</p><Link className="btn" to="/settings">Open Settings</Link></div>}
       {state === "error" && rows.length === 0 && <div className="surface-panel empty-state"><Database size={22} /><h3>Repositories could not be loaded</h3><p>Check the RPC connection and the verified SuiteDirectory, then try again.</p><button type="button" onClick={() => void refresh()}>Try again</button></div>}
       {state === "ready" && filtered.length === 0 && <div className="surface-panel empty-state"><Search size={22} /><h3>No repositories match these filters</h3><p>Try a different keyword, owner, status, or Suite version.</p></div>}
-      {visible.length > 0 && <div className="discover-results" aria-live="polite">{visible.map((row) => <article className="discover-card card" key={`${row.suite_directory}:${row.repo_id}`}><div className="discover-card-main"><div className="discover-card-title"><GitBranch size={16} aria-hidden="true" /><Link to={`/${encodeURIComponent(row.owner)}/${encodeURIComponent(row.name)}?suite=${row.suite_version}`}>{row.owner}/{row.name}</Link><ContractTypeBadge kind="evm-v2" suiteVersion={row.suite_version} /><span className={`badge ${row.moderation_status}`}>{statusLabel(row.moderation_status)}</span></div><p className="discover-description">{row.description || <i>No description</i>}</p><div className="discover-meta muted"><span>Default <code>{row.default_branch}</code></span><span>Updated {timeAgo(row.updated_at)}</span><span>{row.suite_version === 4n ? "EVM V4 (BYOS)" : "EVM V2 + V3"}</span>{row.forked_from && <span>Forked from <code>{row.forked_from}</code></span>}</div></div><div className="discover-card-actions"><Link className="btn" to={`/${encodeURIComponent(row.owner)}/${encodeURIComponent(row.name)}?suite=${row.suite_version}`}><ExternalLink size={13} /> Open</Link><button type="button" className="btn" onClick={() => void copyClone(row)} title={`igit clone igit://${row.owner}/${row.name}`} aria-label={`Copy clone command for ${row.name}`}>{copied === row.repo_id ? <Check size={13} /> : <Copy size={13} />} {copied === row.repo_id ? "Copied" : "Copy"}</button></div></article>)}</div>}
+      {visible.length > 0 && <div className="discover-results" aria-live="polite">{visible.map((row) => <article className="discover-card card" key={`${row.suite_directory}:${row.repo_id}`}><div className="discover-card-main"><div className="discover-card-title"><GitBranch size={16} aria-hidden="true" /><Link to={suiteRepositoryPath(row.owner, row.name, row.suite_version, row.suite_directory)}>{row.owner}/{row.name}</Link><ContractTypeBadge kind="evm-v2" suiteVersion={row.suite_version} /><span className={`badge ${row.moderation_status}`}>{statusLabel(row.moderation_status)}</span></div><p className="discover-description">{row.description || <i>No description</i>}</p><div className="discover-meta muted"><span>Default <code>{row.default_branch}</code></span><span>Updated {timeAgo(row.updated_at)}</span><span>{row.suite_version === 4n ? "EVM V4 (BYOS)" : "EVM V2 + V3"}</span>{row.forked_from && <span>Forked from <code>{row.forked_from}</code></span>}</div></div><div className="discover-card-actions"><Link className="btn" to={suiteRepositoryPath(row.owner, row.name, row.suite_version, row.suite_directory)}><ExternalLink size={13} /> Open</Link><button type="button" className="btn" onClick={() => void copyClone(row)} title={`igit clone igit://${row.owner}/${row.name}`} aria-label={`Copy clone command for ${row.name}`}>{copied === `${row.suite_directory}:${row.repo_id}` ? <Check size={13} /> : <Copy size={13} />} {copied === `${row.suite_directory}:${row.repo_id}` ? "Copied" : "Copy"}</button></div></article>)}</div>}
       {filtered.length > PAGE_SIZE && <div className="discover-pagination" aria-label="Repository pages"><button type="button" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>Previous</button><span className="muted">Page {page} of {pageCount}</span><button type="button" disabled={page >= pageCount} onClick={() => setPage((value) => value + 1)}>Next</button></div>}
     </div>
   );

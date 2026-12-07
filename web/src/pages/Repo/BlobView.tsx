@@ -13,12 +13,14 @@ export default function BlobView({
   current,
   path,
   base,
+  search,
 }: {
   cfg: AppConfig;
   store: RepoStore;
   current: RefInfo;
   path: string;
   base: string;
+  search: string;
 }) {
   const { ready, err } = useLoadedRef(cfg, store, current);
   const [data, setData] = useState<{ text: string | null; size: number } | null>(null);
@@ -36,7 +38,7 @@ export default function BlobView({
 
   const crumbs = path.split("/").filter(Boolean);
   const fileName = crumbs[crumbs.length - 1] ?? "";
-  const dirLink = (p: string) => `${base}/tree/${encodeURIComponent(short)}${p ? "/" + p : ""}`;
+  const dirLink = (p: string) => `${base}/tree/${encodeURIComponent(short)}${p ? "/" + p : ""}${search}`;
 
   return (
     <div>

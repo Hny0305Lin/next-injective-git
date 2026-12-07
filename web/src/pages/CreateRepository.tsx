@@ -1,6 +1,7 @@
 import { CheckCircle2, CircleAlert, GitBranch, LoaderCircle, WalletCards } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
+import { suiteRepositoryPath } from "../lib/repository-path";
 import {
   EVMReceiptUnconfirmedError,
   EVMGasEstimationError,
@@ -174,7 +175,9 @@ export default function CreateRepository() {
     }
   };
 
-  const repositoryPath = connectedWallet && repositoryName.trim() ? `/${encodeURIComponent(connectedWallet.address)}/${encodeURIComponent(repositoryName.trim())}` : "";
+  const repositoryPath = connectedWallet && repositoryName.trim()
+    ? suiteRepositoryPath(connectedWallet.address, repositoryName.trim(), undefined, appConfig.suiteDirectory)
+    : "";
   const cloneCommand = connectedWallet && repositoryName.trim() ? `igit clone igit://${connectedWallet.address}/${repositoryName.trim()}` : "";
   const firstPushCommand = connectedWallet && repositoryName.trim() ? `igit remote add inj igit://${connectedWallet.address}/${repositoryName.trim()}\nigit push inj ${defaultBranchName.trim() || "main"}` : "";
 

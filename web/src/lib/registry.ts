@@ -1,6 +1,7 @@
 import { encodeAbiParameters, keccak256, zeroAddress, zeroHash, type Address, type Hex } from "viem";
 import { sameAddress, toEvmAddress, toInjectiveAddress } from "./address";
 import { coreAbi, successorCoreAbi, SUITE_SUCCESSOR_VERSION, SUITE_VERSION } from "./abis";
+import { SuiteConfigurationError } from "./errors";
 import {
   readModule,
   rawModuleRead,
@@ -12,7 +13,7 @@ import {
 } from "./transport";
 import { refShapeForVersion } from "./suite-compat";
 import { fetchVerifiedManifest } from "./successorReader";
-import { parseSuiteDirectories, type AppConfig } from "./profile";
+import { configuredSuiteDirectories, configForSuite, type AppConfig } from "./profile";
 
 export type ModerationStatus = "active" | "frozen" | "delisted";
 
@@ -27,6 +28,7 @@ export interface RepoInfo {
   forked_from: string | null;
   /** Suite protocol version (3n IPFS, 4n BYOS). */
   suite_version?: bigint;
+  suite_directory?: string;
 }
 
 export interface RefInfo {
@@ -149,9 +151,7 @@ export async function repositoryNameAvailable(
 ): Promise<void> {
   const normalizedName = validateRepositoryName(name);
   try {
-    // Writes target the first verified Directory, so check that same suite.
-    const primaryDirectory = cfg.suiteDirectory.split(",")[0].trim();
-    const existing = await resolveRepoSingleDir({ ...cfg, suiteDirectory: primaryDirectory }, owner, normalizedName);
+    const existing = await resolveRepoSingleDir(cfg, owner, normalizedName);
     throw new Error(`repository name is already used by ${existing.canonical.owner}/${existing.canonical.name}`);
   } catch (error) {
     if (error instanceof EVMLocatorNotFoundError) return;
@@ -178,7 +178,7 @@ export async function createRepositoryWithEvm(
     throw new Error(`Web repository creation is disabled for unrecognised Suite v${binding.version}`);
   }
   if (!expectedAccount) throw new Error("Connect a wallet before creating a repository");
-  const writeConfig = { ...cfg, suiteDirectory: binding.directory };
+  const writeConfig = configForSuite(cfg, binding.directory);
   await repositoryNameAvailable(writeConfig, expectedAccount, normalizedName);
   const hash = await writeVerifiedModule(
     provider,
@@ -224,7 +224,7 @@ export async function forkRepositoryWithEvm(
   if (binding.version !== SUITE_VERSION) {
     throw new Error("Web Fork is available only for the verified Suite v3 public-IPFS path; Suite v4 BYOS forks are disabled because their storage is user-controlled.");
   }
-  const writeConfig = { ...cfg, suiteDirectory: binding.directory };
+  const writeConfig = configForSuite(cfg, binding.directory);
   const source = await repoInfoById(writeConfig, sourceRepoId, binding);
   if (source.moderation_status !== "active") {
     throw new Error("This repository cannot be forked because it is not active");
@@ -315,6 +315,7 @@ async function mapRepository(cfg: AppConfig, raw: RawRepository, binding: SuiteB
     moderation_status: statusName(moderation),
     forked_from: raw.forkedFrom === zeroHash ? null : raw.forkedFrom,
     suite_version: binding.version,
+    suite_directory: binding.directory.toLowerCase(),
   };
 }
 
@@ -386,21 +387,26 @@ async function listReposSingleDir(cfg: AppConfig, owner: string, includeInactive
   return includeInactive ? mapped : mapped.filter((repository) => repository.moderation_status === "active");
 }
 
-// 鈹€鈹€ Multi-directory helpers (comma-separated SuiteDirectory support) 鈹€鈹€
+// 鈹€鈹€ Multi-directory helpers 鈹€鈹€
 
 export async function resolveRepo(
   cfg: AppConfig,
   owner: string,
   repo: string,
-  options?: { suiteVersion?: bigint },
+  options?: { suiteVersion?: bigint; suiteDirectory?: string },
 ): Promise<ResolvedRepo> {
-  const dirs = parseSuiteDirectories(cfg.suiteDirectory);
+  const dirs = configuredSuiteDirectories(cfg);
+  if (options?.suiteDirectory !== undefined) {
+    const directory = dirs.find((address) => address.toLowerCase() === options.suiteDirectory?.toLowerCase());
+    if (!directory) throw new SuiteConfigurationError("This repository's SuiteDirectory is not enabled for this browser");
+    return resolveRepoSingleDir(configForSuite(cfg, directory), owner, repo);
+  }
   if (dirs.length <= 1) return resolveRepoSingleDir(cfg, owner, repo);
   let firstHit: ResolvedRepo | null = null;
   let lastErr: unknown;
   for (const dir of dirs) {
     try {
-      const resolved = await resolveRepoSingleDir({ ...cfg, suiteDirectory: dir }, owner, repo);
+      const resolved = await resolveRepoSingleDir(configForSuite(cfg, dir), owner, repo);
       if (firstHit == null) firstHit = resolved;
       // With a requested suite version, keep walking until that generation's
       // copy resolves; without one, the first directory hit wins as before.
@@ -417,22 +423,11 @@ export async function resolveRepo(
   throw lastErr;
 }
 
-// A same-named repository exists independently in each suite generation;
-// the dedupe key must include the suite version or the v4 copy (first in the
-// configured directory order) would silently hide the v3 original.
 export async function listRepos(cfg: AppConfig, owner: string, includeInactive = false): Promise<RepoInfo[]> {
-  const dirs = parseSuiteDirectories(cfg.suiteDirectory);
+  const dirs = configuredSuiteDirectories(cfg);
   if (dirs.length <= 1) return listReposSingleDir(cfg, owner, includeInactive);
-  const results = await Promise.allSettled(dirs.map((dir) => listReposSingleDir({ ...cfg, suiteDirectory: dir }, owner, includeInactive)));
-  const seen = new Set<string>();
-  const merged: RepoInfo[] = [];
-  for (const r of results) {
-    if (r.status !== "fulfilled") continue;
-    for (const repo of r.value) {
-      const key = `${repo.owner}/${repo.name}/v${repo.suite_version ?? "?"}`;
-      if (!seen.has(key)) { seen.add(key); merged.push(repo); }
-    }
-  }
+  const results = await Promise.allSettled(dirs.map((dir) => listReposSingleDir(configForSuite(cfg, dir), owner, includeInactive)));
+  const merged = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
   merged.sort((a, b) => b.updated_at - a.updated_at);
   return merged;
 }
@@ -568,7 +563,7 @@ export async function updateRepoInfoWithEvm(
   }
   const binding = await verifySuite(cfg, true);
   const abi = coreWriteAbi(binding.version);
-  const writeConfig = { ...cfg, suiteDirectory: binding.directory };
+  const writeConfig = configForSuite(cfg, binding.directory);
   const hash = await writeVerifiedModule(
     provider, writeConfig, "core", abi, "updateMetadata", [
       repoId,

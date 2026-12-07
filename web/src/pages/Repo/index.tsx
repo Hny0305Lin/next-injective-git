@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AlertTriangle, ArrowRightLeft, Check, CheckCircle2, Copy, FileCode2, GitBranch, GitCommit, GitFork, LoaderCircle, Pencil, Save, Users, WalletCards, X } from "lucide-react";
-import { loadConfig } from "../../lib/chain";
+import { configForSuite, loadConfig } from "../../lib/chain";
 import { ContractTypeBadge, type RepositoryContractKind } from "../../components/ContractTypeBadge";
 import type { AppConfig } from "../../lib/chain";
 import { versionLabel, isKnownVersion } from "../../lib/suite-compat";
@@ -36,7 +36,7 @@ import {
 } from "../../lib/chain";
 import { useWallet } from "../../lib/WalletContext";
 import type { Eip1193 } from "../../lib/wallet";
-import { repositoryPath } from "../../lib/repository-path";
+import { repositoryPath, suiteRepositoryPath, suiteRepositorySearch } from "../../lib/repository-path";
 import type { Hex } from "viem";
 import { getRepoStore } from "../../lib/gitstore";
 import {
@@ -114,18 +114,18 @@ export default function Repo({ contractKind = "evm-v2" }: RepoProps) {
   const [forkSuiteState, setForkSuiteState] = useState<"idle" | "checking" | "verified" | "error">("idle");
   const sourceExceedsForkRefLimit = info?.suite_version === 3n && refs.length > 64;
 
-  // The ?suite=3|4 link parameter selects which generation's same-named copy
-  // this page operates on; every read and write then runs against that
-  // repository's own SuiteDirectory instead of the first configured one.
   const [searchParams] = useSearchParams();
   const suiteParam = Number(searchParams.get("suite"));
-  // Memoized: a fresh object every render would retrigger the load effect.
+  const directoryParam = searchParams.get("directory") ?? undefined;
   const suitePref = useMemo(
-    () => (suiteParam === 3 || suiteParam === 4 ? { suiteVersion: BigInt(suiteParam) } : undefined),
-    [suiteParam],
+    () => ({
+      suiteVersion: suiteParam === 3 || suiteParam === 4 ? BigInt(suiteParam) : undefined,
+      suiteDirectory: directoryParam,
+    }),
+    [suiteParam, directoryParam],
   );
   const suiteCfg = useMemo(
-    () => (resolvedRepo?.suiteDirectory != null ? { ...cfg, suiteDirectory: resolvedRepo.suiteDirectory } : cfg),
+    () => (resolvedRepo?.suiteDirectory != null ? configForSuite(cfg, resolvedRepo.suiteDirectory) : cfg),
     [cfg, resolvedRepo?.suiteDirectory],
   );
 
@@ -160,7 +160,7 @@ export default function Repo({ contractKind = "evm-v2" }: RepoProps) {
         const address = await resolveOwner(cfg, owner);
         const identity = await resolveRepo(cfg, address, repo, suitePref);
         const repoCfg = identity.suiteDirectory != null
-          ? { ...cfg, suiteDirectory: identity.suiteDirectory }
+          ? configForSuite(cfg, identity.suiteDirectory)
           : cfg;
         const evmRefs = await listRefs(repoCfg, address, repo);
         if (cancelled) return;
@@ -203,7 +203,7 @@ export default function Repo({ contractKind = "evm-v2" }: RepoProps) {
         }
       });
     return () => { cancelled = true; };
-  }, [cfg, isLegacy, resolvedRepo?.repoId]);
+  }, [suiteCfg, isLegacy, resolvedRepo?.repoId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -306,11 +306,14 @@ export default function Repo({ contractKind = "evm-v2" }: RepoProps) {
   const view = parseView(splat, fallbackRef);
   const archivePrefix = "/archive/cosmwasm-v1";
   const sourcePrefix = isLegacy ? archivePrefix : "";
-  const base = `${sourcePrefix}/${owner}/${repo}`;
-  const canonicalBase = `${sourcePrefix}/${resolvedRepo.canonical.owner}/${resolvedRepo.canonical.name}`;
+  const base = sourcePrefix + repositoryPath(owner, repo);
+  const suiteSearch = suiteRepositorySearch(info.suite_version, resolvedRepo.suiteDirectory);
+  const canonicalBase = sourcePrefix + repositoryPath(resolvedRepo.canonical.owner, resolvedRepo.canonical.name, suiteSearch);
   const ownerBase = `${sourcePrefix}/${resolvedRepo.canonical.owner}`;
   const store = getRepoStore(
-    resolvedRepo.repoId ?? `cosmwasm-v1:${getCosmWasmV1SnapshotHeight() ?? "latest"}:${resolvedRepo.canonical.owner}/${resolvedRepo.canonical.name}`,
+    resolvedRepo.repoId
+      ? `${cfg.evmChainId}:${resolvedRepo.suiteDirectory?.toLowerCase()}:${resolvedRepo.repoId}`
+      : `cosmwasm-v1:${getCosmWasmV1SnapshotHeight() ?? "latest"}:${resolvedRepo.canonical.owner}/${resolvedRepo.canonical.name}`,
   );
   const current = view.kind === "commit" ? undefined : findRef(refs, view.ref);
 
@@ -369,10 +372,9 @@ export default function Repo({ contractKind = "evm-v2" }: RepoProps) {
       setPendingTransfer(refreshed);
       setTransferLoaded(true);
       const refreshedRepo = await resolveRepo(
-        cfg,
+        suiteCfg,
         resolvedRepo.requested.owner,
         resolvedRepo.requested.name,
-        suitePref,
       );
       setResolvedRepo(refreshedRepo);
       setAddr(refreshedRepo.canonical.owner);
@@ -432,7 +434,7 @@ export default function Repo({ contractKind = "evm-v2" }: RepoProps) {
         ...(descriptionChanged ? { description: draftDescription } : {}),
         ...(branchChanged ? { defaultBranch: draftBranch } : {}),
       });
-      const refreshed = await resolveRepo(cfg, addr, repo, suitePref);
+      const refreshed = await resolveRepo(suiteCfg, addr, repo);
       setResolvedRepo(refreshed);
       setInfo(refreshed.info);
       setEditingMetadata(false);
@@ -475,14 +477,13 @@ export default function Repo({ contractKind = "evm-v2" }: RepoProps) {
         if (!(error instanceof EVMForkMetadataError)) throw error;
         setForkError(error.message + " The fork was created. Its page will open so you can verify it and retry metadata editing.");
         setForkOpen(false);
-        navigate(repositoryPath(connected.address, normalizedName, location.search), {
+        navigate(repositoryPath(connected.address, normalizedName, suiteSearch), {
           state: { forkMetadataError: error.message, forkTxHash: error.forkTxHash },
         });
         return;
       }
-      const sourceLink = location.search;
       setForkOpen(false);
-      navigate(repositoryPath(connected.address, normalizedName, sourceLink));
+      navigate(repositoryPath(connected.address, normalizedName, suiteSearch));
       showToast(result.metadataTxHash ? "Fork created and metadata updated" : "Fork created");
     } catch (error) {
       if (error instanceof EVMForkMetadataError) {
@@ -543,7 +544,7 @@ export default function Repo({ contractKind = "evm-v2" }: RepoProps) {
         )}
         {info.forked_from && (
           <p className="repo-forked muted">
-            forked from {forkSource ? <Link to={`${sourcePrefix}/${forkSource.owner}/${forkSource.name}?suite=${info.suite_version}`}>{forkSource.owner}/{forkSource.name}</Link> : <code>{info.forked_from}</code>}
+            forked from {forkSource ? <Link to={suiteRepositoryPath(forkSource.owner, forkSource.name, forkSource.suite_version, forkSource.suite_directory)}>{forkSource.owner}/{forkSource.name}</Link> : <code>{info.forked_from}</code>}
           </p>
         )}
         {forkMetadataNotice?.forkMetadataError && (
@@ -737,21 +738,21 @@ export default function Repo({ contractKind = "evm-v2" }: RepoProps) {
       )}
 
       <div className="tabs" role="tablist">
-        <Link className={tab === "code" ? "on" : ""} to={base} role="tab">
+        <Link className={tab === "code" ? "on" : ""} to={base + suiteSearch} role="tab">
           <FileCode2 size={14} /> Code
         </Link>
         <Link
           className={tab === "commits" ? "on" : ""}
-          to={`${base}/commits/${encodeURIComponent(fallbackRef)}`}
+          to={`${base}/commits/${encodeURIComponent(fallbackRef)}${suiteSearch}`}
           role="tab"
         >
           <GitCommit size={14} /> Commits
         </Link>
-        <Link className={tab === "refs" ? "on" : ""} to={`${base}/refs`} role="tab">
+        <Link className={tab === "refs" ? "on" : ""} to={`${base}/refs${suiteSearch}`} role="tab">
           <GitBranch size={14} /> Refs
         </Link>
         {!isLegacy && (
-          <Link className={tab === "sponsors" ? "on" : ""} to={`${base}/sponsors`} role="tab">
+          <Link className={tab === "sponsors" ? "on" : ""} to={`${base}/sponsors${suiteSearch}`} role="tab">
             <Users size={14} /> Sponsors
           </Link>
         )}
@@ -760,18 +761,18 @@ export default function Repo({ contractKind = "evm-v2" }: RepoProps) {
       {refs.length === 0 && tab === "code" ? (
         <p className="muted">empty repository — push something first.</p>
       ) : view.kind === "tree" && current ? (
-        <TreeView cfg={cfg} store={store} refs={refs} current={current} path={view.path} base={base} />
+        <TreeView cfg={suiteCfg} store={store} refs={refs} current={current} path={view.path} base={base} search={suiteSearch} />
       ) : view.kind === "blob" && current ? (
-        <BlobView cfg={cfg} store={store} current={current} path={view.path} base={base} />
+        <BlobView cfg={suiteCfg} store={store} current={current} path={view.path} base={base} search={suiteSearch} />
       ) : view.kind === "commits" && current ? (
-        <CommitsView cfg={cfg} store={store} refs={refs} current={current} base={base} />
+        <CommitsView cfg={suiteCfg} store={store} refs={refs} current={current} base={base} search={suiteSearch} />
       ) : view.kind === "commit" ? (
-        <CommitView cfg={cfg} store={store} refs={refs} sha={view.ref} base={base} />
+        <CommitView cfg={suiteCfg} store={store} refs={refs} sha={view.ref} base={base} search={suiteSearch} />
       ) : view.kind === "refs" ? (
-        <RefsTab refs={refs} base={base} />
+        <RefsTab refs={refs} base={base} search={suiteSearch} />
       ) : view.kind === "sponsors" && !isLegacy && resolvedRepo.repoId ? (
         <SponsorsTab
-          cfg={cfg}
+          cfg={suiteCfg}
           addr={resolvedRepo.canonical.owner}
           repo={resolvedRepo.canonical.name}
           owner={resolvedRepo.canonical.owner}

@@ -10,12 +10,14 @@ export default function CommitView({
   refs,
   sha,
   base,
+  search,
 }: {
   cfg: AppConfig;
   store: RepoStore;
   refs: RefInfo[];
   sha: string;
   base: string;
+  search: string;
 }) {
   const [meta, setMeta] = useState<CommitMeta | null>(null);
   const [changes, setChanges] = useState<FileChange[] | null>(null);
@@ -61,7 +63,7 @@ export default function CommitView({
               {meta.parents.length > 0 && (
                 <>
                   {" · parent "}
-                  <Link to={`${base}/commit/${meta.parents[0]}`} className="mono">
+                  <Link to={`${base}/commit/${meta.parents[0]}${search}`} className="mono">
                     {meta.parents[0].slice(0, 10)}
                   </Link>
                 </>

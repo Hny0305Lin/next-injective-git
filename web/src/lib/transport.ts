@@ -95,9 +95,8 @@ function quantity(value: unknown, label: string): bigint {
 }
 
 function requireDirectory(cfg: AppConfig): Address {
-  const first = cfg.suiteDirectory.split(",")[0].trim();
-  if (!isAddress(first)) throw new SuiteConfigurationError();
-  return getAddress(first);
+  if (!isAddress(cfg.suiteDirectory)) throw new SuiteConfigurationError();
+  return getAddress(cfg.suiteDirectory);
 }
 
 export async function rpcRequest<T>(cfg: AppConfig, method: string, params: unknown[] = []): Promise<T> {

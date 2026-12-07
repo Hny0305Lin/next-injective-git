@@ -11,6 +11,7 @@ import {
   sortRepoEvents,
   decodeRepoEvent,
   parseIndex,
+  repoIndexLocatorKey,
   repoIndexStorageKey,
   searchRepoEntries,
   serializeIndex,
@@ -21,6 +22,8 @@ const OWNER_B = "0x2222222222222222222222222222222222222222";
 const ZERO_BYTES32 = "0x0000000000000000000000000000000000000000000000000000000000000000";
 const REPO_ID = "0x" + "ab".repeat(32);
 const OTHER_REPO_ID = "0x" + "cd".repeat(32);
+const DIRECTORY = "0x" + "aa".repeat(20);
+const OTHER_DIRECTORY = "0x" + "bb".repeat(20);
 
 function makeLog({ abi, eventName, args, blockNumber = 100, logIndex = 0, removed = false }) {
   const topics = encodeEventTopics({ abi, eventName, args });
@@ -44,13 +47,13 @@ function makeLog({ abi, eventName, args, blockNumber = 100, logIndex = 0, remove
 }
 
 function shard() {
-  return { suiteDirectory: "0x" + "aa".repeat(20), suiteVersion: 4, entries: new Map() };
+  return { suiteDirectory: DIRECTORY, suiteVersion: 4, entries: new Map() };
 }
 
 function entry(repoId, name, createdBlock, status = 0) {
   return {
     repoId,
-    suiteDirectory: "0x" + "aa".repeat(20),
+    suiteDirectory: DIRECTORY,
     suiteVersion: 4,
     owner: "inj1owner",
     name,
@@ -153,7 +156,7 @@ test("index storage roundtrips through serializeIndex and parseIndex", () => {
   const state = shard();
   applyRepoEvent(state, { kind: "created", repoId: REPO_ID, owner: "inj-a", name: "demo-repo", blockNumber: 10, logIndex: 0 });
   const absorbed = new Map();
-  absorbRepos(absorbed, [{ owner: "inj-b", name: "absorbed-repo", moderation: "active" }], 3);
+  absorbRepos(absorbed, [{ owner: "inj-b", name: "absorbed-repo", moderation: "active", suiteDirectory: DIRECTORY, suiteVersion: 3 }]);
   const raw = serializeIndex({
     shards: [{
       directory: state.suiteDirectory,
@@ -174,7 +177,7 @@ test("index storage roundtrips through serializeIndex and parseIndex", () => {
   assert.equal(parsed.shards[0].entries[0].suiteDirectory, state.suiteDirectory);
   assert.equal(parsed.absorbed.length, 1);
   assert.equal(parsed.absorbed[0].name, "absorbed-repo");
-  assert.equal(parsed.absorbed[0].suiteDirectory, "");
+  assert.equal(parsed.absorbed[0].suiteDirectory, DIRECTORY);
 
   assert.equal(parseIndex("not json"), null);
   assert.equal(parseIndex(null), null);
@@ -184,23 +187,23 @@ test("index storage roundtrips through serializeIndex and parseIndex", () => {
 test("absorbRepos maps moderation status and refreshes existing entries", () => {
   const absorbed = new Map();
   assert.equal(absorbRepos(absorbed, [
-    { owner: "inj-a", name: "alpha", moderation: "active" },
-    { owner: "inj-a", name: "beta", moderation: "frozen" },
-  ], 4), 2);
-  assert.equal(absorbed.get("inj-a/alpha/v4").repoId, null);
-  assert.equal(absorbed.get("inj-a/alpha/v4").status, 0);
-  assert.equal(absorbed.get("inj-a/beta/v4").status, 1);
-  assert.equal(absorbRepos(absorbed, [{ owner: "inj-a", name: "alpha", moderation: "delisted" }], 4), 0);
-  assert.equal(absorbed.get("inj-a/alpha/v4").status, 2);
+    { owner: "inj-a", name: "alpha", moderation: "active", suiteDirectory: DIRECTORY, suiteVersion: 4 },
+    { owner: "inj-a", name: "beta", moderation: "frozen", suiteDirectory: DIRECTORY, suiteVersion: 4 },
+  ]), 2);
+  assert.equal(absorbed.get(`${DIRECTORY}:inj-a/alpha`).repoId, null);
+  assert.equal(absorbed.get(`${DIRECTORY}:inj-a/alpha`).status, 0);
+  assert.equal(absorbed.get(`${DIRECTORY}:inj-a/beta`).status, 1);
+  assert.equal(absorbRepos(absorbed, [{ owner: "inj-a", name: "alpha", moderation: "delisted", suiteDirectory: DIRECTORY, suiteVersion: 4 }]), 1);
+  assert.equal(absorbed.get(`${DIRECTORY}:inj-a/alpha`).status, 2);
   assert.equal(absorbed.size, 2);
 });
 
 test("absorbed repositories are searchable but delisted ones stay hidden", () => {
   const absorbed = new Map();
   absorbRepos(absorbed, [
-    { owner: "inj-a", name: "alpha-repo", moderation: "active" },
-    { owner: "inj-a", name: "ghost-repo", moderation: "delisted" },
-  ], 4);
+    { owner: "inj-a", name: "alpha-repo", moderation: "active", suiteDirectory: DIRECTORY, suiteVersion: 4 },
+    { owner: "inj-a", name: "ghost-repo", moderation: "delisted", suiteDirectory: DIRECTORY, suiteVersion: 4 },
+  ]);
   const results = searchRepoEntries([...absorbed.values()], "repo");
   assert.deepEqual(results.map((item) => item.name), ["alpha-repo"]);
 });
@@ -272,7 +275,7 @@ test("sortRepoEvents orders events by on-chain position", () => {
 test("mergeEntriesForSearch lets the fresh absorbed status outrank stale event status", () => {
   const shardEntry = { ...entry(REPO_ID, "demo-repo", 100), status: 0 };
   const absorbed = new Map();
-  absorbRepos(absorbed, [{ owner: shardEntry.owner, name: "demo-repo", moderation: "frozen" }], 4);
+  absorbRepos(absorbed, [{ owner: shardEntry.owner, name: "demo-repo", moderation: "frozen", suiteDirectory: DIRECTORY, suiteVersion: 4 }]);
   const merged = mergeEntriesForSearch([shardEntry], [...absorbed.values()]);
   assert.equal(merged.length, 1);
   assert.equal(merged[0].status, 1);
@@ -284,4 +287,20 @@ test("mergeEntriesForSearch lets the fresh absorbed status outrank stale event s
   const absorbedOnly = mergeEntriesForSearch([], [...absorbed.values()]);
   assert.equal(absorbedOnly.length, 1);
   assert.equal(absorbedOnly[0].status, 1);
+});
+
+test("same-name repositories with the same Suite version retain independent status and identity", () => {
+  const first = entry(REPO_ID, "demo-repo", 100);
+  const second = { ...first, suiteDirectory: OTHER_DIRECTORY };
+  const absorbed = new Map();
+  absorbRepos(absorbed, [
+    { ...first, moderation: "frozen" },
+    { ...second, moderation: "active" },
+  ]);
+  assert.notEqual(repoIndexLocatorKey(first), repoIndexLocatorKey(second));
+  assert.equal(absorbed.size, 2);
+  const results = mergeEntriesForSearch([first, second], [...absorbed.values()]);
+  assert.deepEqual(results.map(({ suiteDirectory, status }) => [suiteDirectory, status]), [
+    [DIRECTORY, 1], [OTHER_DIRECTORY, 0],
+  ]);
 });

@@ -3,7 +3,7 @@ import { HardDrive } from "lucide-react";
 import { Link } from "react-router-dom";
 import { PublicDirectoryHero } from "../components/PublicDirectoryHero";
 import { useWallet } from "../lib/WalletContext";
-import { listRefs, listRepos, loadConfig, resolveOwner, type RepoInfo } from "../lib/chain";
+import { configForSuite, listRefs, listRepos, loadConfig, resolveOwner, resolveRepo, type RepoInfo } from "../lib/chain";
 import { inspectCid, type CidInfo } from "../lib/gitstore";
 
 const fmtBytes = (n: number) =>
@@ -66,13 +66,14 @@ export default function IpfsExplorer() {
     }
   };
 
-  const runAudit = async (rawOwner: string, repo: string) => {
+  const runAudit = async (rawOwner: string, repo: string, directory?: string) => {
     setRepoBusy(true);
     setRepoCids(null);
     setErr("");
     try {
       const owner = await resolveOwner(cfg, rawOwner);
-      const refs = await listRefs(cfg, owner, repo);
+      const { suiteDirectory } = await resolveRepo(cfg, owner, repo, { suiteDirectory: directory });
+      const refs = await listRefs(suiteDirectory ? configForSuite(cfg, suiteDirectory) : cfg, owner, repo);
       const seen = new Set<string>();
       const jobs: { ref: string; uri: string }[] = [];
       for (const r of refs) {
@@ -128,12 +129,12 @@ export default function IpfsExplorer() {
             <div className="repo-chips">
               {myRepos.map((r) => (
                 <button
-                  key={r.name}
+                  key={`${r.suite_directory}:${r.name}`}
                   className="repo-chip"
                   disabled={repoBusy}
                   onClick={() => {
                     setRepoRef(`${address}/${r.name}`);
-                    void runAudit(address, r.name);
+                    void runAudit(address, r.name, r.suite_directory);
                   }}
                 >
                   <HardDrive size={14} style={{ verticalAlign: "-2px" }} /> {r.name}

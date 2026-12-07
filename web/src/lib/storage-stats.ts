@@ -4,9 +4,10 @@ import { toInjectiveAddress } from "./address";
 import { listCosmWasmV1Refs, listCosmWasmV1Repos } from "./cosmwasm-v1";
 import type { PackLocation } from "./packmanifest";
 import {
+  configuredSuiteDirectories,
+  configForSuite,
   isSuiteDirectoryConfigured,
   networkProfile,
-  parseSuiteDirectories,
   type AppConfig,
 } from "./profile";
 import { listRepos, resolveRef, resolveSuccessorRefCommit, type RepoInfo } from "./registry";
@@ -88,8 +89,8 @@ const STATS_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function loadCachedStorageStats(cfg: AppConfig): StorageStats | null {
   try {
-    localStorage.removeItem(STATS_CACHE_LEGACY_PREFIX + cfg.suiteDirectory);
-    const raw = localStorage.getItem(STATS_CACHE_PREFIX + cfg.suiteDirectory);
+    localStorage.removeItem(STATS_CACHE_LEGACY_PREFIX + configuredSuiteDirectories(cfg).join(","));
+    const raw = localStorage.getItem(STATS_CACHE_PREFIX + configuredSuiteDirectories(cfg).join(","));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { sampledAt?: number; stats?: StorageStats };
     if (typeof parsed.sampledAt !== "number") return null;
@@ -106,7 +107,7 @@ export function loadCachedStorageStats(cfg: AppConfig): StorageStats | null {
 export function saveCachedStorageStats(cfg: AppConfig, stats: StorageStats): void {
   try {
     localStorage.setItem(
-      STATS_CACHE_PREFIX + cfg.suiteDirectory,
+      STATS_CACHE_PREFIX + configuredSuiteDirectories(cfg).join(","),
       JSON.stringify({ sampledAt: Date.now(), stats }),
     );
   } catch {
@@ -266,7 +267,7 @@ async function explorerCoreSenders(cfg: AppConfig, dirs: readonly string[]): Pro
   const senders = new Set<string>();
   await Promise.all(dirs.map(async (dir) => {
     try {
-      const binding = await verifySuite({ ...cfg, suiteDirectory: dir });
+      const binding = await verifySuite(configForSuite(cfg, dir));
       const url = `${base}/api?module=account&action=txlist&address=${binding.modules.core}&sort=desc&page=1&offset=100`;
       const response = await fetch(url);
       if (!response.ok) return;
@@ -366,7 +367,8 @@ export async function collectStorageStats(cfg: AppConfig): Promise<StorageStats>
   } catch {
     senders = [];
   }
-  const explorerSenders = await explorerCoreSenders(cfg, parseSuiteDirectories(cfg.suiteDirectory));
+  const dirs = configuredSuiteDirectories(cfg);
+  const explorerSenders = await explorerCoreSenders(cfg, dirs);
   const candidates = [...new Set([...senders, ...explorerSenders, ...cachedOwners()])];
   rememberOwners(candidates);
   stats.observedOwners = candidates.length;
@@ -379,11 +381,10 @@ export async function collectStorageStats(cfg: AppConfig): Promise<StorageStats>
   //    listRepos() merge dedupes by owner/name, which silently drops a v3
   //    repository whose v4 successor shares the name. Suite copies are
   //    distinct storage and must both be sampled.
-  const dirs = parseSuiteDirectories(cfg.suiteDirectory);
   const listings = await mapLimit(candidates.slice(0, MAX_OWNERS), CONCURRENCY, async (owner) => {
     const perDir = await Promise.allSettled(
       dirs.map((dir) =>
-        listRepos({ ...cfg, suiteDirectory: dir }, owner).then((repos) => repos.map((repo) => ({ repo, dir }))),
+        listRepos(configForSuite(cfg, dir), owner).then((repos) => repos.map((repo) => ({ repo, dir }))),
       ),
     );
     return perDir.flatMap((result) => (result.status === "fulfilled" ? result.value : []));
@@ -398,7 +399,7 @@ export async function collectStorageStats(cfg: AppConfig): Promise<StorageStats>
 
   // 3) Sample the default ref of each repository through its own directory.
   await mapLimit(sampled, CONCURRENCY, async ({ repo, dir }) => {
-    const dirCfg = { ...cfg, suiteDirectory: dir };
+    const dirCfg = configForSuite(cfg, dir);
     try {
       if (repo.suite_version === 4n) {
         await sampleV4Ref(dirCfg, repo, stats);

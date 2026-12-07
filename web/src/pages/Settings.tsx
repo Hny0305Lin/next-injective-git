@@ -1,18 +1,28 @@
 import { Select } from "@base-ui/react/select";
-import { Check, CheckCircle2, ChevronDown, ExternalLink, LoaderCircle, Lock, RotateCcw, Save } from "lucide-react";
-import { useState } from "react";
+import { Check, CheckCircle2, ChevronDown, ExternalLink, LoaderCircle, Lock, Plus, RotateCcw, Save, Trash2 } from "lucide-react";
+import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { PublicDirectoryHero } from "../components/PublicDirectoryHero";
+import { Switch } from "../components/ui/switch";
+import { isKnownVersion } from "../lib/suite-compat";
 import {
+  DEFAULT_PROFILE,
+  MAX_SUITE_NAME_LENGTH,
   NETWORK_PROFILES,
+  canCustomizeSuites,
   configForProfile,
+  configForSuite,
+  customSuiteDisplayName,
+  defaultSuitePreferences,
   formatError,
-  isLocalDeployment,
-  isSuiteDirectoryConfigured,
-  loadConfig,
-  saveConfig,
+  limitSuiteName,
+  loadSuitePreferences,
+  normalizeSuitePreferences,
+  saveSuitePreferences,
   verifySuite,
+  type CustomSuite,
   type NetworkProfileId,
+  type SuitePreferences,
 } from "../lib/chain";
 
 const TESTNET_WALLETS = [
@@ -24,52 +34,75 @@ const TESTNET_WALLETS = [
 ];
 
 export default function Settings() {
-  const [cfg, setCfg] = useState(loadConfig());
+  const [profileId, setProfileId] = useState<NetworkProfileId>(DEFAULT_PROFILE);
+  const [preferences, setPreferences] = useState(() => loadSuitePreferences(DEFAULT_PROFILE));
+  const [suitePanelOpen, setSuitePanelOpen] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [suiteInput, setSuiteInput] = useState(cfg.suiteDirectory);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
-  const [suiteVerified, setSuiteVerified] = useState(false);
-  const [suiteEditable] = useState(isLocalDeployment);
+  const suiteEditable = canCustomizeSuites();
+  const profile = NETWORK_PROFILES[profileId];
 
-  const restoreDefaults = () => {
-    if (!suiteEditable) return;
-    const defaults = configForProfile();
-    setCfg(defaults);
-    setSuiteInput(defaults.suiteDirectory);
+  const updatePreferences = (next: SuitePreferences) => {
+    setPreferences(next);
     setSaved(false);
     setSaveError("");
-    setSuiteVerified(false);
   };
 
-  const setProfile = (profileId: NetworkProfileId | null) => {
-    if (profileId === null || profileId === cfg.profile) return;
-    const next = configForProfile(profileId);
-    setCfg(next);
-    setSuiteInput(next.suiteDirectory);
-    setSaved(false);
-    setSaveError("");
-    setSuiteVerified(false);
+  const setProfile = (next: NetworkProfileId | null) => {
+    if (next === null || next === profileId) return;
+    setProfileId(next);
+    updatePreferences(loadSuitePreferences(next));
   };
 
-  const persist = async () => {
+  const addSuite = () => {
+    const id = Math.max(0, ...preferences.customSuites.map((suite) => suite.id)) + 1;
+    updatePreferences({
+      ...preferences,
+      customSuites: [...preferences.customSuites, { id, name: "", address: "", enabled: true }],
+    });
+  };
+
+  const editSuite = (id: number, patch: Partial<Omit<CustomSuite, "id">>) => {
+    updatePreferences({
+      ...preferences,
+      customSuites: preferences.customSuites.map((suite) => suite.id === id ? { ...suite, ...patch } : suite),
+    });
+  };
+
+  const removeSuite = (id: number) => {
+    updatePreferences({ ...preferences, customSuites: preferences.customSuites.filter((suite) => suite.id !== id) });
+  };
+
+  const toggleOfficialSuite = (address: string, enabled: boolean) => {
+    const disabled = preferences.disabledOfficialSuites;
+    updatePreferences({
+      ...preferences,
+      disabledOfficialSuites: enabled ? disabled.filter((entry) => entry !== address) : [...disabled, address],
+    });
+  };
+
+  const persist = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     if (!suiteEditable) return;
-    const suiteDirectory = suiteInput.trim();
-    const next = { ...cfg, suiteDirectory };
     setSaving(true);
     setSaved(false);
     setSaveError("");
-    setSuiteVerified(false);
     try {
-      if (suiteDirectory) {
-        if (suiteDirectory && !suiteDirectory.split(",").every((s: string) => isSuiteDirectoryConfigured(s.trim()) || !s.trim())) {
-          throw new Error("Enter a 0x-prefixed, 40-byte EVM contract address.");
+      const next = normalizeSuitePreferences(profileId, preferences);
+      const previous = new Map(loadSuitePreferences(profileId).customSuites.map((suite) => [suite.address, suite]));
+      const suites = next.customSuites.filter(({ address, enabled }) => !previous.has(address) || (enabled && !previous.get(address)?.enabled));
+      const cfg = configForProfile(profileId);
+      for (const { name, address } of suites) {
+        try {
+          const { version } = await verifySuite(configForSuite(cfg, address), true);
+          if (!isKnownVersion(version)) throw new Error(`Suite v${version} is unsupported in Settings. Use a Suite v3 or v4 address.`);
+        } catch (error) {
+          throw new Error(`${name}: ${formatError(error)}`);
         }
-        await verifySuite({ ...next, suiteDirectory: suiteDirectory.split(",")[0].trim() }, true);
       }
-      saveConfig(next);
-      setCfg(next);
-      setSuiteVerified(Boolean(suiteDirectory));
+      saveSuitePreferences(profileId, next);
+      setPreferences(next);
       setSaved(true);
     } catch (error) {
       setSaveError(formatError(error));
@@ -77,8 +110,6 @@ export default function Settings() {
       setSaving(false);
     }
   };
-
-  const profile = NETWORK_PROFILES[cfg.profile];
 
   return (
     <div className="settings-page">
@@ -93,10 +124,10 @@ export default function Settings() {
       <section className="card settings" aria-labelledby="network-settings-title">
         <h2 id="network-settings-title" className="settings-section-title">Network profile</h2>
         <p className="muted settings-section-copy">
-          Stored in your browser only. Endpoints, chain IDs, and contract addresses come from the selected profile.
+          View the chain and RPC endpoint for this profile.
         </p>
 
-        <Select.Root<NetworkProfileId> id="network-profile" value={cfg.profile} onValueChange={setProfile} modal={false}>
+        <Select.Root<NetworkProfileId> id="network-profile" value={profileId} onValueChange={setProfile} disabled={saving} modal={false}>
           <Select.Label className="settings-profile-label">Profile</Select.Label>
           <Select.Trigger className="settings-profile-trigger">
             <Select.Value className="settings-profile-value">{profile.label}</Select.Value>
@@ -127,59 +158,109 @@ export default function Settings() {
           <span>RPC <b>{profile.evmRpc}</b></span>
         </div>
 
-        <label htmlFor="suite-directory">SuiteDirectory address</label>
-        <input
-          id="suite-directory"
-          className="field mono settings-suite-input"
-          value={suiteInput}
-          onChange={(event) => {
-            if (!suiteEditable) return;
-            setSuiteInput(event.target.value);
-            setSaved(false);
-            setSaveError("");
-            setSuiteVerified(false);
-          }}
-          placeholder="0x..."
-          spellCheck={false}
-          autoComplete="off"
-          readOnly={!suiteEditable}
-          aria-readonly={!suiteEditable}
-          title={suiteEditable ? undefined : "Read-only on a public deployment. Select the text to copy it."}
-          onFocus={(event) => {
-            if (!suiteEditable) event.currentTarget.select();
-          }}
-        />
-        <p className="muted settings-field-help">
-          {suiteEditable
-            ? "Enter one or more comma-separated SuiteDirectory addresses. The first address is the primary read target; repos from all listed suites are merged in listings. A local override is saved only after every listed Suite verifies."
-            : "This public deployment pins the Directory from its released profile, so the address is copy-only here. Run igit-web locally to verify and save your own override."}
-        </p>
-
-        <div className="settings-actions">
-          <button
-            className="primary"
-            onClick={persist}
-            disabled={saving || !suiteEditable}
-            aria-disabled={saving || !suiteEditable}
-          >
-            {saving ? <LoaderCircle className="suite-alert-spinner" size={14} /> : <Save size={14} />}
-            {saving ? "Verifying Suite..." : suiteInput.trim() ? "Verify and save" : "Save profile"}
-          </button>
-          <button onClick={restoreDefaults} disabled={saving || !suiteEditable} aria-disabled={saving || !suiteEditable}>
-            <RotateCcw size={14} /> Restore defaults
-          </button>
-          {!suiteEditable && (
-            <span className="settings-locked-note">
-              <Lock size={13} /> Locked on public deployment
-            </span>
-          )}
-          {saved && (
-            <span className="success-message">
-              <CheckCircle2 size={14} /> {suiteVerified ? "Suite verified and saved" : "Saved without a Suite"}
-            </span>
-          )}
-        </div>
-        {saveError && <div className="error settings-save-error" role="alert">{saveError}</div>}
+        <form className="settings-suite-directories" onSubmit={persist}>
+          <div className="settings-suite-heading">
+            <h3 id="custom-suite-label" className="settings-section-title">Choose SuiteDirectory</h3>
+            {suiteEditable ? (
+              <Switch
+                aria-labelledby="custom-suite-label"
+                aria-controls="suite-directory-options"
+                checked={suitePanelOpen}
+                onCheckedChange={setSuitePanelOpen}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  setSuitePanelOpen(true);
+                }}
+                disabled={saving}
+              />
+            ) : <span className="settings-locked-note"><Lock size={13} /> Locked on this deployment</span>}
+          </div>
+          <div id="suite-directory-options" hidden={suiteEditable && !suitePanelOpen}>
+            {suiteEditable && (
+              <p className="muted settings-field-help">
+                Browse repositories from enabled Suites. New repositories use the first enabled Suite. Settings are saved in a browser cookie.
+                </p>
+            )}
+            <ul className="settings-suite-list">
+              {profile.suiteDirectories.map(({ name, address }) => (
+                <li key={address} className="settings-suite-row">
+                  <span>{name}</span>
+                  <Switch
+                    aria-label={name}
+                    checked={!preferences.disabledOfficialSuites.includes(address)}
+                    onCheckedChange={(enabled) => toggleOfficialSuite(address, enabled)}
+                    disabled={!suiteEditable || saving}
+                  />
+                </li>
+              ))}
+            </ul>
+            {!profile.suiteDirectories.length && <p className="muted settings-field-help">No official SuiteDirectory is configured for this profile.</p>}
+            {suiteEditable && (
+              <>
+                {preferences.customSuites.map(({ id, name, address, enabled }) => {
+                  const displayName = customSuiteDisplayName(id, name);
+                  return (
+                    <fieldset key={id} className="settings-custom-suite" disabled={saving}>
+                      <legend>{displayName}</legend>
+                      <label>
+                        Name <span className="muted">(max {MAX_SUITE_NAME_LENGTH} characters)</span>
+                        <input
+                          className="field"
+                          placeholder={`User ${id}`}
+                          value={name}
+                          onChange={(event) => {
+                            const { value } = event.currentTarget;
+                            const composing = (event.nativeEvent as InputEvent).isComposing;
+                            editSuite(id, { name: composing ? value : limitSuiteName(value) });
+                          }}
+                          onCompositionEnd={(event) => editSuite(id, { name: limitSuiteName(event.currentTarget.value) })}
+                        />
+                      </label>
+                      <label>
+                        Address
+                        <input
+                          className="field mono"
+                          value={address}
+                          onChange={(event) => editSuite(id, { address: event.target.value })}
+                          placeholder="0x..."
+                          spellCheck={false}
+                          autoComplete="off"
+                        />
+                      </label>
+                      <div className="settings-custom-suite-actions">
+                        <button type="button" onClick={() => removeSuite(id)} aria-label={`Remove ${displayName}`}>
+                          <Trash2 size={14} /> Remove
+                        </button>
+                        <Switch
+                          aria-label={`Enable ${displayName}`}
+                          checked={enabled}
+                          onCheckedChange={(checked) => editSuite(id, { enabled: checked })}
+                          disabled={saving}
+                        />
+                      </div>
+                    </fieldset>
+                  );
+                })}
+                <div className="settings-actions">
+                  <button type="button" onClick={addSuite} disabled={saving}>
+                    <Plus size={14} /> Add SuiteDirectory
+                  </button>
+                </div>
+                <div className="settings-actions">
+                  <button type="submit" className="primary" disabled={saving}>
+                    {saving ? <LoaderCircle className="suite-alert-spinner" size={14} /> : <Save size={14} />}
+                    {saving ? "Verifying…" : "Save settings"}
+                  </button>
+                  <button type="button" onClick={() => updatePreferences(defaultSuitePreferences())} disabled={saving}>
+                    <RotateCcw size={14} /> Restore defaults
+                  </button>
+                  {saved && <span className="success-message" role="status"><CheckCircle2 size={14} /> Suite settings saved</span>}
+                </div>
+                {saveError && <div className="error settings-save-error" role="alert">{saveError}</div>}
+              </>
+            )}
+          </div>
+        </form>
       </section>
 
       <section className="settings-wallet-section" aria-labelledby="testnet-wallets-title">

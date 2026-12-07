@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { suiteRepositoryPath } from "../lib/repository-path";
 import {
   formatError,
   isSuiteDirectoryConfigured,
@@ -149,11 +150,11 @@ export default function Home() {
         {filtered.length > 0 && (
           <div className="surface-panel repo-list">
             {filtered.map((repo) => (
-              <div className="repo-list-item" key={repo.name}>
+              <div className="repo-list-item" key={`${repo.suite_directory}:${repo.name}`}>
                 <div className="repo-list-icon"><GitBranch size={15} /></div>
                 <div className="repo-list-content">
                   <h3>
-                    <Link to={`/${address ?? "demo"}/${repo.name}`}>{repo.name}</Link>
+                    <Link to={suiteRepositoryPath(repo.owner, repo.name, repo.suite_version, repo.suite_directory)}>{repo.name}</Link>
                     <ContractTypeBadge kind="evm-v2" suiteVersion={repo.suite_version} />
                     <span className={`badge ${repo.moderation_status}`}>{repo.moderation_status}</span>
                     {repo.forked_from && <span className="badge">fork</span>}

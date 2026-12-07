@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { suiteRepositoryPath } from "../lib/repository-path";
 import { Award, GitBranch } from "lucide-react";
 import { ContractTypeBadge } from "../components/ContractTypeBadge";
 import { Identicon } from "../components/Identicon";
@@ -37,12 +38,7 @@ export default function Owner() {
         const repos = await listRepos(cfg, a);
         setRepos(repos);
         // Visited owners feed the global repository search index.
-        repoIndexShared(cfg).absorbOwnerRepos(repos.map((repo) => ({
-          owner: repo.owner,
-          name: repo.name,
-          moderation: repo.moderation_status,
-          suiteVersion: repo.suite_version != null ? Number(repo.suite_version) : undefined,
-        })));
+        repoIndexShared(cfg).absorbOwnerRepos(repos);
         setAlias(owner.startsWith("inj1") ? await addressUsername(cfg, a) : owner);
         setBadges(await badgesByRecipient(cfg, a).catch(() => []));
       } catch (e) {
@@ -119,11 +115,11 @@ export default function Owner() {
               </div>
             )}
             {filtered.map((r) => (
-              <div className="repo-list-item" key={`${r.name}-v${r.suite_version ?? "x"}`}>
+              <div className="repo-list-item" key={`${r.suite_directory}:${r.name}`}>
                 <div className="repo-list-icon"><GitBranch size={15} /></div>
                 <div className="repo-list-content">
                   <h3>
-                    <Link to={`/${owner}/${r.name}${r.suite_version != null ? `?suite=${r.suite_version}` : ""}`}>{r.name}</Link>
+                    <Link to={suiteRepositoryPath(r.owner, r.name, r.suite_version, r.suite_directory)}>{r.name}</Link>
                     <ContractTypeBadge kind="evm-v2" suiteVersion={r.suite_version} />
                     <span className={`badge ${r.moderation_status}`}>{r.moderation_status}</span>
                     {r.forked_from && <span className="badge">fork</span>}

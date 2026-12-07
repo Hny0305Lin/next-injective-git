@@ -17,7 +17,14 @@ import {
   coreAbi,
   directoryAbi,
 } from "../src/lib/abis.ts";
-import { configForProfile, isLocalDeploymentHost, loadConfig, saveConfig } from "../src/lib/profile.ts";
+import {
+  canCustomizeSuites,
+  configForProfile,
+  configuredSuiteDirectories,
+  loadConfig,
+  loadSuitePreferences,
+  saveSuitePreferences,
+} from "../src/lib/profile.ts";
 import {
   FALLBACK_READER_VERSION,
   KNOWN_VERSIONS,
@@ -55,7 +62,7 @@ import {
   updateRepoInfoWithEvm,
 } from "../src/lib/registry.ts";
 import { setRevenueSplitsWithEconomicModule, sponsorWithEconomicModule } from "../src/lib/modules.ts";
-import { repositoryPath } from "../src/lib/repository-path.ts";
+import { repositoryPath, suiteRepositoryPath } from "../src/lib/repository-path.ts";
 import {
   EVM_ACTIVITY_BLOCK_WINDOW,
   EVM_LOG_RANGE_LIMIT,
@@ -113,6 +120,7 @@ function functionResult(abi, functionName, result) {
 
 function suiteFixture(options = {}) {
   const requests = [];
+  const suiteDirectory = options.directory ?? DIRECTORY;
   const latestBlock = options.latestBlock ?? BLOCK_TAG;
   const moduleCalls = options.moduleCalls ?? (() => undefined);
   const moduleCodeHashes = Object.fromEntries(MODULE_KEYS.map((key) => [key, keccak256(MODULE_CODES[key])]));
@@ -150,7 +158,7 @@ function suiteFixture(options = {}) {
       const decoded = decodeFunctionData({ abi: boundModuleAbi, data });
       switch (decoded.functionName) {
         case "suiteDirectory": {
-          const value = options.badDirectoryBindingFor === module ? COORDINATOR : DIRECTORY;
+          const value = options.badDirectoryBindingFor === module ? COORDINATOR : suiteDirectory;
           return functionResult(boundModuleAbi, decoded.functionName, value);
         }
         case "bootstrapCoordinator": return functionResult(boundModuleAbi, decoded.functionName, COORDINATOR);
@@ -193,7 +201,7 @@ function suiteFixture(options = {}) {
         }
         case "eth_getCode": {
           const address = request.params[0].toLowerCase();
-          if (address === DIRECTORY.toLowerCase()) return json("0x60006000");
+          if (address === suiteDirectory.toLowerCase()) return json("0x60006000");
           if (address === COORDINATOR.toLowerCase()) return json(COORDINATOR_CODE);
           const module = ADDRESS_TO_MODULE.get(address);
           assert.ok(module, `unexpected code address ${address}`);
@@ -202,7 +210,7 @@ function suiteFixture(options = {}) {
         case "eth_call": {
           const [{ to, data }, tag] = request.params;
           assert.equal(tag, latestBlock);
-          if (to.toLowerCase() === DIRECTORY.toLowerCase()) return json(directoryCall(data));
+          if (to.toLowerCase() === suiteDirectory.toLowerCase()) return json(directoryCall(data));
           const module = ADDRESS_TO_MODULE.get(to.toLowerCase());
           assert.ok(module, `unexpected call address ${to}`);
           return json(moduleCall(module, data));
@@ -214,7 +222,7 @@ function suiteFixture(options = {}) {
 }
 
 function configured() {
-  return { ...configForProfile(), suiteDirectory: DIRECTORY };
+  return { ...configForProfile(), suiteDirectory: DIRECTORY, additionalSuiteDirectories: [] };
 }
 
 async function withFetch(fetch, run) {
@@ -249,98 +257,136 @@ function locatorAvailableFetch(fetch, name, owner = OWNER) {
   };
 }
 
-test("built-in profile points to the v4 successor suite and ignores legacy stored fields", () => {
-  const previous = globalThis.localStorage;
-  const values = new Map([["igit-web-config", JSON.stringify({
-    profile: "injective-testnet",
-    contractVersion: "v1",
-    contract: "inj1legacy",
-    evmContract: OWNER,
-  })]]);
-  globalThis.localStorage = {
-    getItem: (key) => values.get(key) ?? null,
-    setItem: (key, value) => values.set(key, String(value)),
-    removeItem: (key) => values.delete(key),
+function mockBrowserSettings(t, hostname, legacy = null) {
+  let cookie = "";
+  let cookieWrite = "";
+  const storage = globalThis.localStorage;
+  const browser = globalThis.window;
+  const doc = globalThis.document;
+  globalThis.window = Object.assign(new EventTarget(), { location: { hostname, protocol: "https:" } });
+  globalThis.document = {
+    get cookie() { return cookie; },
+    set cookie(value) {
+      cookieWrite = value;
+      cookie = value.split(";")[0];
+    },
   };
-  try {
-    const cfg = loadConfig();
-    assert.ok(cfg.suiteDirectory.startsWith("0xf987396475d0a4c96b722e993a95d8720a6292ad"));
-    assert.deepEqual(Object.keys(cfg).sort(), ["evmChainId", "evmRpc", "ipfsGateway", "profile", "suiteDirectory"]);
-    saveConfig(cfg);
-    assert.ok(JSON.parse(values.get("igit-web-config")).suiteDirectory.includes("0xf98739"));
-  } finally {
-    globalThis.localStorage = previous;
-  }
+  globalThis.localStorage = { getItem: () => JSON.stringify(legacy) };
+  t.after(() => {
+    globalThis.localStorage = storage;
+    globalThis.window = browser;
+    globalThis.document = doc;
+  });
+  return () => cookieWrite;
+}
+
+for (const host of ["igit.xyz", "www.igit.xyz", "nested.preview.igit.xyz", "PREVIEW.IGIT.XYZ."]) {
+  test(`official Settings on ${host} keeps both Suites enabled and ignores browser overrides`, (t) => {
+    const profile = "injective-testnet";
+    mockBrowserSettings(t, host, { profile, suiteDirectory: DIRECTORY });
+    const official = configForProfile();
+    const preferences = {
+      disabledOfficialSuites: configuredSuiteDirectories(official),
+      customSuites: [{ id: 1, name: "Mine", address: DIRECTORY, enabled: true }],
+    };
+    assert.equal(canCustomizeSuites(), false);
+    assert.deepEqual(loadConfig(), official);
+    document.cookie = `igit-suite-${profile}=${encodeURIComponent(JSON.stringify(preferences))}`;
+    assert.deepEqual(loadConfig(), official);
+    assert.deepEqual(configuredSuiteDirectories(loadConfig()), [
+      "0xf987396475d0a4c96b722e993a95d8720a6292ad",
+      "0xf8844F90887731FFd607E1f59e39a3918F6eAb35",
+    ]);
+    assert.throws(() => saveSuitePreferences(profile, preferences), /locked/);
+  });
+}
+
+test("self-hosted Suite settings migrate legacy addresses and round-trip independent switches in a cookie", (t) => {
+  const cookieWrite = mockBrowserSettings(t, "git.example.org", {
+    profile: "injective-testnet",
+    suiteDirectory: `${DIRECTORY},${OWNER}`,
+    evmContract: OWNER,
+  });
+  const profile = "injective-testnet";
+  const [v4, v3] = configuredSuiteDirectories(configForProfile());
+  assert.deepEqual(configuredSuiteDirectories(loadConfig()), [DIRECTORY, OWNER]);
+  const preferences = loadSuitePreferences(profile);
+  assert.deepEqual(preferences.customSuites.map(({ name }) => name), ["User 1", "User 2"]);
+
+  let changes = 0;
+  window.addEventListener("igit-config-changed", () => { changes += 1; });
+  preferences.disabledOfficialSuites = [v4];
+  preferences.customSuites[0].enabled = false;
+  preferences.customSuites[1].name = "My Suite";
+  saveSuitePreferences(profile, preferences);
+  assert.match(cookieWrite(), /; Path=\/; Max-Age=31536000; SameSite=Lax; Secure$/);
+  assert.deepEqual(loadSuitePreferences(profile), preferences);
+  assert.deepEqual(configuredSuiteDirectories(loadConfig()), [v3, OWNER]);
+
+  const invalid = { ...preferences, customSuites: [{ id: 1, name: "", address: `${DIRECTORY},${OWNER}`, enabled: true }] };
+  assert.throws(() => saveSuitePreferences(profile, invalid), /enter one nonzero/);
+  assert.throws(() => saveSuitePreferences(profile, {
+    ...preferences,
+    customSuites: [...preferences.customSuites, { id: 3, name: "", address: OWNER, enabled: false }],
+  }), /already listed/);
+  assert.deepEqual(configuredSuiteDirectories(loadConfig()), [v3, OWNER]);
+  assert.equal(changes, 1);
+
+  saveSuitePreferences(profile, {
+    disabledOfficialSuites: [v4, v3],
+    customSuites: preferences.customSuites.map((suite) => ({ ...suite, enabled: false })),
+  });
+  assert.deepEqual(configuredSuiteDirectories(loadConfig()), []);
+  assert.equal(loadSuitePreferences(profile).customSuites[1].name, "My Suite");
 });
 
-test("an explicit local SuiteDirectory override round-trips without restoring legacy module fields", () => {
-  const previous = globalThis.localStorage;
-  const values = new Map([["igit-web-config", JSON.stringify({
-    profile: "injective-testnet",
-    suiteDirectory: DIRECTORY,
-    contractVersion: "v1",
-    evmContract: OWNER,
-  })]]);
-  globalThis.localStorage = {
-    getItem: (key) => values.get(key) ?? null,
-    setItem: (key, value) => values.set(key, String(value)),
-    removeItem: (key) => values.delete(key),
-  };
-  try {
-    const cfg = loadConfig();
-    assert.equal(cfg.suiteDirectory, DIRECTORY);
-    assert.deepEqual(Object.keys(cfg).sort(), ["evmChainId", "evmRpc", "ipfsGateway", "profile", "suiteDirectory"]);
-    saveConfig(cfg);
-    assert.deepEqual(JSON.parse(values.get("igit-web-config")), {
-      profile: "injective-testnet",
-      suiteDirectory: DIRECTORY,
-    });
-  } finally {
-    globalThis.localStorage = previous;
-  }
+test("a previous single-selection Suite cookie migrates its chosen Suite and retains inactive entries", (t) => {
+  mockBrowserSettings(t, "localhost");
+  const profile = "injective-testnet";
+  const cookie = (enabled, selection) => `${"igit-suite-" + profile}=${encodeURIComponent(JSON.stringify({
+    enabled, selection, customSuites: [{ id: 1, name: "Existing Suite", address: DIRECTORY }],
+  }))}`;
+  document.cookie = cookie(true, "1");
+  assert.deepEqual(configuredSuiteDirectories(loadConfig()), [DIRECTORY]);
+  const [v4, v3] = configuredSuiteDirectories(configForProfile());
+  document.cookie = cookie(true, v3.toLowerCase());
+  assert.deepEqual(configuredSuiteDirectories(loadConfig()), [v3]);
+  document.cookie = cookie(false, "1");
+  assert.deepEqual(configuredSuiteDirectories(loadConfig()), [v4, v3]);
+  assert.deepEqual(loadSuitePreferences(profile).customSuites, [{ id: 1, name: "Existing Suite", address: DIRECTORY, enabled: false }]);
 });
 
-test("SuiteDirectory editing is limited to local deployment origins", () => {
+test("overlong saved Suite names are shortened without dropping their Directory settings", (t) => {
+  mockBrowserSettings(t, "git.example.org");
+  const profile = "injective-testnet";
+  const fullName = "测".repeat(15) + "👩‍💻";
+  const preferences = {
+    disabledOfficialSuites: configuredSuiteDirectories(configForProfile()),
+    customSuites: [{ id: 1, name: fullName + "试", address: DIRECTORY, enabled: true }],
+  };
+  document.cookie = `igit-suite-${profile}=${encodeURIComponent(JSON.stringify(preferences))}`;
+
+  assert.equal(loadSuitePreferences(profile).customSuites[0].name, fullName);
+  assert.deepEqual(configuredSuiteDirectories(loadConfig()), [DIRECTORY]);
+
+  saveSuitePreferences(profile, preferences);
+  assert.equal(JSON.parse(decodeURIComponent(document.cookie.split("=")[1])).customSuites[0].name, fullName);
+});
+
+test("SuiteDirectory editing is enabled by default on local and non-official public hosts", () => {
   for (const host of [
     "localhost",
-    "igit.localhost",
     "127.0.0.1",
-    "127.1.2.3",
     "[::1]",
-    "dev.local",
-    "10.0.0.4",
     "192.168.1.20",
-    "172.16.0.9",
-    "172.31.255.255",
-    "",
-  ]) {
-    assert.equal(isLocalDeploymentHost(host), true, `expected ${host || "(empty)"} to be local`);
-  }
-  for (const host of [
-    "www.igit.xyz",
-    "igit.xyz",
+    "git.example.org",
     "igit-web.vercel.app",
-    "172.32.0.1",
-    "172.15.0.1",
-    "11.0.0.1",
-    "192.169.1.1",
-    "127.0.0.256",
-    "localhost.attacker.example",
-    "8.8.8.8",
+    "notigit.xyz",
+    "igit.xyz.example.org",
   ]) {
-    assert.equal(isLocalDeploymentHost(host), false, `expected ${host} to be public`);
+    assert.equal(canCustomizeSuites(host), true, host);
   }
-});
-
-test("public Settings keeps the Directory copy-only and both write actions disabled", async () => {
-  const source = await readFile(new URL("../src/pages/Settings.tsx", import.meta.url), "utf8");
-  assert.match(source, /useState\(isLocalDeployment\)/);
-  assert.match(source, /readOnly=\{!suiteEditable\}/);
-  assert.equal(source.match(/(?<!aria-)disabled=\{saving \|\| !suiteEditable\}/g).length, 2);
-  assert.equal(source.match(/aria-disabled=\{saving \|\| !suiteEditable\}/g).length, 2);
-  for (const guarded of ["const persist = async () => {\n    if (!suiteEditable) return;", "const restoreDefaults = () => {\n    if (!suiteEditable) return;"]) {
-    assert.ok(source.includes(guarded), `missing guard: ${guarded}`);
-  }
+  assert.equal(canCustomizeSuites(""), false);
 });
 
 test("wallet chain setup adds Injective testnet when the wallet does not know it", async () => {
@@ -558,6 +604,7 @@ test("activity surfaces non-range RPC failures instead of splitting forever", as
 
 test("registry reads use viem tuple decoding and stable repo IDs", async () => {
   const fixture = suiteFixture({
+    directory: DIRECTORY,
     moduleCalls(module, decoded) {
       if (module === "core" && decoded.functionName === "resolveRepository") {
         assert.equal(decoded.args[0], OWNER);
@@ -582,12 +629,17 @@ test("registry reads use viem tuple decoding and stable repo IDs", async () => {
     },
   });
   await withFetch(fixture.fetch, async () => {
-    const result = await resolveRepo(configured(), OWNER, "demo");
+    const cfg = { ...configForProfile(), additionalSuiteDirectories: [DIRECTORY] };
+    const result = await resolveRepo(cfg, OWNER, "demo", { suiteVersion: 3n, suiteDirectory: DIRECTORY });
     assert.equal(result.repoId, REPO_ID);
+    assert.equal(result.info.suite_directory, DIRECTORY);
     assert.equal(result.isCanonical, false);
     assert.equal(result.info.moderation_status, "frozen");
     assert.equal(result.info.description, "suite repo");
     assert.match(result.info.owner, /^inj1/);
+    const requests = fixture.requests.length;
+    await assert.rejects(resolveRepo(configForProfile(), OWNER, "demo", { suiteDirectory: DIRECTORY }), /not enabled/);
+    assert.equal(fixture.requests.length, requests);
   });
 });
 
@@ -825,12 +877,13 @@ test("creation and fork UIs expose next steps, lineage, IPFS refs, and typed tra
   assert.match(repository, /more than 64 refs and cannot be forked/);
   assert.match(repository, /Suite v4 BYOS storage is user-controlled/);
   assert.match(repository, /fork transaction: /i);
-  assert.ok(repository.includes("navigate(repositoryPath(connected.address, normalizedName, location.search)"));
+  assert.ok(repository.includes("navigate(repositoryPath(connected.address, normalizedName, suiteSearch)"));
 });
 
 test("Fork destinations preserve suite selection and encode owner and repository segments", () => {
   assert.equal(repositoryPath("0x1111111111111111111111111111111111111111", "new-fork", "?suite=4"), "/0x1111111111111111111111111111111111111111/new-fork?suite=4");
   assert.equal(repositoryPath("owner/name", "repo name", "suite=3"), "/owner%2Fname/repo%20name?suite=3");
+  assert.equal(suiteRepositoryPath(OWNER, "new-fork", 3n, DIRECTORY), `/${OWNER}/new-fork?suite=3&directory=${DIRECTORY}`);
 });
 
 test("revenue split writes accept the V1 twenty-recipient limit and reject twenty-one", async () => {

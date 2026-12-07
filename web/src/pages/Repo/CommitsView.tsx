@@ -11,12 +11,14 @@ export default function CommitsView({
   refs,
   current,
   base,
+  search,
 }: {
   cfg: AppConfig;
   store: RepoStore;
   refs: RefInfo[];
   current: RefInfo;
   base: string;
+  search: string;
 }) {
   const nav = useNavigate();
   const { ready, status, err } = useLoadedRef(cfg, store, current);
@@ -34,7 +36,7 @@ export default function CommitsView({
       <div className="toolbar">
         <select
           value={short}
-          onChange={(e) => nav(`${base}/commits/${encodeURIComponent(e.target.value)}`)}
+          onChange={(e) => nav(`${base}/commits/${encodeURIComponent(e.target.value)}${search}`)}
           aria-label="branch or tag"
         >
           {refs.map((r) => (
@@ -64,7 +66,7 @@ export default function CommitsView({
             const truncated = msg.length > 72 ? msg.slice(0, 72) + "…" : msg;
             const dateStr = c.timestamp ? new Date(c.timestamp * 1000).toLocaleString() : "";
             return (
-              <Link className="row" key={c.oid} to={`${base}/commit/${c.oid}`}>
+              <Link className="row" key={c.oid} to={`${base}/commit/${c.oid}${search}`}>
                 <span className="icon"><GitCommit size={14} /></span>
                 <span className="name ellipsis" style={{ flex: 1 }} title={msg}>{truncated}</span>
                 <span className="muted-cell">{c.author}</span>

@@ -4,7 +4,7 @@ import { GitBranch, Tag } from "lucide-react";
 import type { RefInfo } from "../../lib/chain";
 import { shortRef } from "./useRepoViews";
 
-const RefTable = memo(function RefTable({ refs, base, kind }: { refs: RefInfo[]; base: string; kind: "branch" | "tag" }) {
+const RefTable = memo(function RefTable({ refs, base, search, kind }: { refs: RefInfo[]; base: string; search: string; kind: "branch" | "tag" }) {
   return (
     <div className="filelist">
       <div className="row head-row">
@@ -23,10 +23,10 @@ const RefTable = memo(function RefTable({ refs, base, kind }: { refs: RefInfo[];
               {kind === "branch" ? <GitBranch size={14} /> : <Tag size={14} />}
             </span>
             <span className="name mono">
-              <Link to={`${base}/tree/${encodeURIComponent(label)}`}>{label}</Link>
+              <Link to={`${base}/tree/${encodeURIComponent(label)}${search}`}>{label}</Link>
             </span>
             <span className="muted-cell mono">
-              <Link to={`${base}/commit/${r.commit_sha}`}>
+              <Link to={`${base}/commit/${r.commit_sha}${search}`}>
                 {r.commit_sha.slice(0, 10)}
               </Link>
             </span>
@@ -39,7 +39,7 @@ const RefTable = memo(function RefTable({ refs, base, kind }: { refs: RefInfo[];
   );
 });
 
-export default function RefsTab({ refs, base }: { refs: RefInfo[]; base: string }) {
+export default function RefsTab({ refs, base, search }: { refs: RefInfo[]; base: string; search: string }) {
   const branches = refs.filter((r) => r.ref_name.startsWith("refs/heads/"));
   const tags = refs.filter((r) => r.ref_name.startsWith("refs/tags/"));
 
@@ -48,13 +48,13 @@ export default function RefsTab({ refs, base }: { refs: RefInfo[]; base: string 
       {branches.length > 0 && (
         <div style={{ marginBottom: 20 }}>
           <div className="dash-section-title" style={{ marginBottom: 8 }}>Branches ({branches.length})</div>
-          <RefTable refs={branches} base={base} kind="branch" />
+          <RefTable refs={branches} base={base} search={search} kind="branch" />
         </div>
       )}
       {tags.length > 0 && (
         <div>
           <div className="dash-section-title" style={{ marginBottom: 8 }}>Tags ({tags.length})</div>
-          <RefTable refs={tags} base={base} kind="tag" />
+          <RefTable refs={tags} base={base} search={search} kind="tag" />
         </div>
       )}
       {branches.length === 0 && tags.length === 0 && (

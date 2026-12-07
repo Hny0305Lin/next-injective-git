@@ -89,21 +89,27 @@ export function validateReleaseProfileSource(source, fileName = "profile.ts") {
       if (!ts.isPropertyAssignment(field)) {
         fail(`NETWORK_PROFILES[${JSON.stringify(profileId)}] may contain only static property assignments`);
       }
-      if (staticPropertyName(field.name, `NETWORK_PROFILES[${JSON.stringify(profileId)}]`) === "suiteDirectory") {
+      if (staticPropertyName(field.name, `NETWORK_PROFILES[${JSON.stringify(profileId)}]`) === "suiteDirectories") {
         directoryFields.push(field.initializer);
       }
     }
-    if (directoryFields.length !== 1) {
-      fail(`NETWORK_PROFILES[${JSON.stringify(profileId)}] must define suiteDirectory exactly once`);
-    }
-    const directory = stringLiteralValue(
-      directoryFields[0],
-      `NETWORK_PROFILES[${JSON.stringify(profileId)}].suiteDirectory`,
-    );
-    const APPROVED = new Set(["", "0xf987396475d0a4c96b722e993a95d8720a6292ad", "0xf8844F90887731FFd607E1f59e39a3918F6eAb35"]);
-    const parts = directory.split(",").map((d) => d.trim());
-    if (!parts.every((d) => APPROVED.has(d))) {
-      fail(`NETWORK_PROFILES[${JSON.stringify(profileId)}].suiteDirectory must contain only approved deployment addresses`);
+    const context = `NETWORK_PROFILES[${JSON.stringify(profileId)}].suiteDirectories`;
+    if (directoryFields.length !== 1) fail(`${context} must be defined exactly once`);
+    const directories = unwrapExpression(directoryFields[0]);
+    if (!ts.isArrayLiteralExpression(directories)) fail(`${context} must be an array literal`);
+    const approved = new Set(["0xf987396475d0a4c96b722e993a95d8720a6292ad", "0xf8844F90887731FFd607E1f59e39a3918F6eAb35"]);
+    for (const element of directories.elements) {
+      const directory = objectLiteralValue(element, context);
+      const values = new Map();
+      for (const field of directory.properties) {
+        if (!ts.isPropertyAssignment(field)) fail(`${context} entries may contain only static property assignments`);
+        const key = staticPropertyName(field.name, context);
+        if (values.has(key)) fail(`${context} entry defines ${key} more than once`);
+        values.set(key, stringLiteralValue(field.initializer, `${context}.${key}`));
+      }
+      if (values.size !== 2 || !values.get("name")?.trim() || !approved.delete(values.get("address"))) {
+        fail(`${context} must contain only named, unique, approved deployment addresses`);
+      }
     }
   }
   if (!seen.has(defaultProfile)) {
