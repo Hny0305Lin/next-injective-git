@@ -1044,7 +1044,7 @@ test("wallet chain IDs accept numeric WalletConnect responses and hex injected r
 });
 
 test("WalletConnect QR entry is hidden at the existing mobile breakpoint", async () => {
-  const styles = await readFile(new URL("../src/styles.css", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../src/components/WalletModal.css", import.meta.url), "utf8");
   assert.match(styles, /@media \(max-width: 600px\)[\s\S]*?\.walletconnect-entry\s*\{\s*display: none;/);
 });
 

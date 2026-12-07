@@ -1,0 +1,151 @@
+/* ---- README / markdown ---- */
+.readme {
+  margin-top: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.readme-head {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--fg-muted);
+  background: var(--bg-inset);
+}
+.markdown-body {
+  padding: 16px 20px 20px;
+  line-height: 1.6;
+  font-size: 0.86rem;
+}
+.markdown-body h1,
+.markdown-body h2 {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 6px;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+.markdown-body h3 {
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+.markdown-body code {
+  background: rgba(110, 130, 165, 0.18);
+  border-radius: 4px;
+  padding: 1.5px 5px;
+  font-size: 0.84em;
+}
+.markdown-body pre {
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  overflow-x: auto;
+  font-size: 0.84em;
+  line-height: 1.55;
+}
+.markdown-body pre code {
+  background: none;
+  padding: 0;
+}
+.markdown-body table {
+  border-collapse: collapse;
+}
+.markdown-body td,
+.markdown-body th {
+  border: 1px solid var(--border-strong);
+  padding: 5px 12px;
+}
+.markdown-body img {
+  max-width: 100%;
+  border-radius: var(--radius);
+}
+.markdown-body blockquote {
+  border-left: 3px solid var(--accent-border);
+  margin-left: 0;
+  padding-left: 14px;
+  color: var(--fg-muted);
+}
+
+/* ---- diff view ---- */
+.diff-file {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  margin-bottom: 12px;
+  overflow: hidden;
+}
+.diff-head {
+  padding: 8px 12px;
+  background: var(--bg-inset);
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+}
+.diff-kind {
+  font-size: 0.65rem;
+  font-family: var(--font-ui);
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  margin-right: 8px;
+  text-transform: uppercase;
+  letter-spacing: 0;
+}
+.diff-head.added .diff-kind { color: var(--accent-2); border-color: rgba(45, 212, 143, 0.4); background: var(--accent-2-soft); }
+.diff-head.removed .diff-kind { color: var(--danger); border-color: rgba(255, 95, 86, 0.4); background: var(--danger-soft); }
+.diff-head.modified .diff-kind { color: var(--warn); border-color: rgba(227, 179, 65, 0.4); background: var(--warn-soft); }
+.diff-body {
+  margin: 0;
+  padding: 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  overflow-x: auto;
+  background: var(--bg-inset);
+}
+.diff-line {
+  padding: 0 12px;
+  white-space: pre;
+}
+.diff-line.add {
+  background: rgba(45, 212, 143, 0.1);
+  color: #8ce8bb;
+}
+.diff-line.del {
+  background: rgba(255, 95, 86, 0.1);
+  color: #ffa8a2;
+}
+.diff-line.hunk {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  padding: 3px 12px;
+}
+
+/* ---- code view ---- */
+.code-grid {
+  display: flex;
+}
+.line-nums {
+  margin: 0;
+  padding: 12px 8px 12px 14px;
+  text-align: right;
+  color: var(--fg-faint);
+  user-select: none;
+  font-size: 0.8rem;
+  line-height: 1.55;
+  border-right: 1px solid var(--border);
+}
+.code-body {
+  margin: 0;
+  padding: 12px 16px;
+  font-size: 0.82rem;
+  line-height: 1.55;
+  overflow-x: auto;
+  flex: 1;
+  background: transparent !important;
+}
+
+.readme,
+.diff-file {
+  background: var(--bg-raised);
+}

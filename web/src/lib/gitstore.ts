@@ -2,10 +2,14 @@
 // from an IPFS gateway, ingests them with isomorphic-git into an in-memory
 // LightningFS, then serves tree/blob/log reads for the UI.
 import LightningFS from "@isomorphic-git/lightning-fs";
+import { Buffer } from "buffer";
 import * as git from "isomorphic-git";
 import type { AppConfig, RefInfo } from "./chain";
 import { fetchVerifiedManifest, fetchVerifiedPack, MAX_WEB_PACK_BYTES, MAX_WEB_TOTAL_BYTES } from "./successorReader";
 import { digest } from "./packmanifest";
+
+// isomorphic-git expects a Node-style Buffer global in the browser.
+if (typeof window !== "undefined") (globalThis as Record<string, unknown>).Buffer ??= Buffer;
 
 // ---- Legacy (v3 ipfs-pack-uris) pack URI validation and fetch hardening ----
 //

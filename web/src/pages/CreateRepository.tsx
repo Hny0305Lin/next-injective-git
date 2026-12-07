@@ -21,6 +21,7 @@ import {
 } from "../lib/chain";
 import { useWallet } from "../lib/WalletContext";
 import type { Hex } from "viem";
+import "./CreateRepository.css";
 
 type SuiteVerificationState = "idle" | "checking" | "verified" | "error";
 type RepositoryNameAvailabilityState = "idle" | "checking" | "available" | "taken";
@@ -95,7 +96,7 @@ export default function CreateRepository() {
     let verificationCancelled = false;
     setSuiteVerificationState("checking");
     setSuiteVerificationError("");
-    verifySuite(appConfig, true)
+    verifySuite(appConfig)
       .then((suiteBinding) => {
         if (verificationCancelled) return;
         setVerifiedSuiteVersion(suiteBinding.version);
@@ -201,7 +202,7 @@ export default function CreateRepository() {
             <label className="new-repo-field">
               <span>Repository name</span>
               <div className="new-repo-field-control">
-                <input className="field mono" value={repositoryName} maxLength={64} disabled={isSubmitting || isCreationSuccessful || Boolean(submittedTransactionHash)} onChange={(event) => setRepositoryName(event.target.value)} placeholder="my-repository" autoComplete="off" spellCheck={false} aria-invalid={Boolean(repositoryNameError)} required />
+                <input name="repository-name" className="field mono" value={repositoryName} maxLength={64} disabled={isSubmitting || isCreationSuccessful || Boolean(submittedTransactionHash)} onChange={(event) => setRepositoryName(event.target.value)} placeholder="my-repository" autoComplete="off" spellCheck={false} aria-invalid={Boolean(repositoryNameError)} required />
                 <small>Letters, numbers, hyphens, underscores, and periods; up to 64 UTF-8 bytes.</small>
                 {repositoryNameError && <em className="error">{repositoryNameError}</em>}
                 {!repositoryNameError && repositoryNameState === "checking" && <em className="muted">Checking name availability…</em>}
@@ -210,12 +211,12 @@ export default function CreateRepository() {
             </label>
             <label className="new-repo-field">
               <span>Description <i>(optional)</i></span>
-              <textarea className="field" value={repositoryDescription} maxLength={1024} rows={4} disabled={isSubmitting || isCreationSuccessful || Boolean(submittedTransactionHash)} onChange={(event) => setRepositoryDescription(event.target.value)} placeholder="What is this repository for?" />
+              <textarea name="repository-description" className="field" value={repositoryDescription} maxLength={1024} rows={4} disabled={isSubmitting || isCreationSuccessful || Boolean(submittedTransactionHash)} onChange={(event) => setRepositoryDescription(event.target.value)} placeholder="What is this repository for?" />
               <small>Up to 1024 UTF-8 bytes.</small>
             </label>
             <label className="new-repo-field">
               <span>Default branch</span>
-              <input className="field mono" value={defaultBranchName} maxLength={64} disabled={isSubmitting || isCreationSuccessful || Boolean(submittedTransactionHash)} onChange={(event) => setDefaultBranchName(event.target.value)} placeholder="main" />
+              <input name="default-branch" className="field mono" value={defaultBranchName} maxLength={64} disabled={isSubmitting || isCreationSuccessful || Boolean(submittedTransactionHash)} onChange={(event) => setDefaultBranchName(event.target.value)} placeholder="main" />
               <small>Blank values use <code>main</code>.</small>
             </label>
             {formSubmissionError && <div className="error new-repo-error" role="alert">{formSubmissionError}</div>}

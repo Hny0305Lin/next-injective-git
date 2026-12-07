@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { PublicDirectoryHero } from "../components/PublicDirectoryHero";
 import { useWallet } from "../lib/WalletContext";
 import { configForSuite, listRefs, listRepos, loadConfig, resolveOwner, resolveRepo, type RepoInfo } from "../lib/chain";
-import { inspectCid, type CidInfo } from "../lib/gitstore";
+import type { CidInfo } from "../lib/gitstore";
 
 const fmtBytes = (n: number) =>
   n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(2)} MB`;
@@ -58,6 +58,7 @@ export default function IpfsExplorer() {
     setOne(null);
     setErr("");
     try {
+      const { inspectCid } = await import("../lib/gitstore");
       setOne(await inspectCid(cfg, cid.trim()));
     } catch (e) {
       setErr(String(e instanceof Error ? e.message : e));
@@ -83,6 +84,11 @@ export default function IpfsExplorer() {
           jobs.push({ ref: r.ref_name, uri });
         }
       }
+      if (jobs.length === 0) {
+        setRepoCids([]);
+        return;
+      }
+      const { inspectCid } = await import("../lib/gitstore");
       const results = await limitedParallel(
         jobs,
         async (j) => ({ ...(await inspectCid(cfg, j.uri)), ref: j.ref, uri: j.uri }),
@@ -149,6 +155,8 @@ export default function IpfsExplorer() {
       <form className="explorer-search" onSubmit={(e) => { e.preventDefault(); inspectOne(); }}>
         <input
           className="field mono"
+          name="cid"
+          aria-label="CID"
           value={cid}
           onChange={(e) => setCid(e.target.value)}
           placeholder="ipfs://bafy… or a bare CID"
@@ -164,6 +172,8 @@ export default function IpfsExplorer() {
       <form className="explorer-search" onSubmit={(e) => { e.preventDefault(); inspectRepo(); }}>
         <input
           className="field mono"
+          name="repository"
+          aria-label="Repository owner and name"
           value={repoRef}
           onChange={(e) => setRepoRef(e.target.value)}
           placeholder="owner/repo  (e.g. inj1sh4v…/demo-showcase)"

@@ -19,7 +19,7 @@ function RefSelect({
   onChange: (short: string) => void;
 }) {
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value)} aria-label="branch or tag">
+    <select name="ref" value={value} onChange={(e) => onChange(e.target.value)} aria-label="branch or tag">
       {refs.map((r) => (
         <option key={r.ref_name} value={shortRef(r.ref_name)}>
           {r.ref_name.startsWith("refs/tags/") ? `⌂ ${shortRef(r.ref_name)}` : shortRef(r.ref_name)}

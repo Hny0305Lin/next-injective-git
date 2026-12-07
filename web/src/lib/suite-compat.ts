@@ -25,13 +25,11 @@
 // Adding v5: update the READER_ABI_VERSION table below and add the new
 // version to KNOWN_VERSIONS. If the ref ABI changed, also add a decoder to
 // registry.ts and a reader to gitstore.ts; otherwise v4's reader covers it.
-import { SUITE_VERSION, SUITE_SUCCESSOR_VERSION } from "./abis";
-
 // ── Version constants (single import site for downstream modules) ──
 
 export const V1_ARCHIVE = 1n;      // CosmWasm archive (read-only, separate path)
-export const V3_IPFS = SUITE_VERSION;         // 3n: legacy IPFS packUris
-export const V4_BYOS = SUITE_SUCCESSOR_VERSION; // 4n: successor manifest commitment
+export const V3_IPFS = 3n;
+export const V4_BYOS = 4n;
 
 // ── Ref ABI shape dispatched by version ──
 

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { toInjectiveAddress } from "./address";
-import { clearQueryCache, injBalanceOf, loadConfig } from "./chain";
-import { ensureWalletChain, walletChainId, type Eip1193 } from "./transport";
+import { loadConfig } from "./profile";
+import { clearQueryCache } from "./repo-query-cache";
+import type { Eip1193 } from "./transport";
 import { formatWalletError, providerErrorCode } from "./errors";
 import {
   resolveEvmProvider,
@@ -144,6 +144,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     if (!current) return;
     try {
       // Native balance reads intentionally use the configured public RPC, not the wallet adapter.
+      const { injBalanceOf } = await import("./modules");
       setBalance(await injBalanceOf(loadConfig(), current.ethAddress));
     } catch {
       // Preserve the last confirmed balance while the RPC is unavailable.
@@ -161,8 +162,10 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     const label = resolution.walletId === WALLETCONNECT_ID ? WALLETCONNECT_LABEL : definition?.label;
     if (!label || !validEthAddress(ethAddress)) return false;
     const cfg = loadConfig();
+    const { toInjectiveAddress } = await import("./address");
     let activeChain: bigint | null = null;
     try {
+      const { walletChainId } = await import("./transport");
       activeChain = await walletChainId(resolution.provider);
     } catch {
       // A locked or temporarily unavailable extension can still expose its account.
@@ -221,6 +224,10 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       const accounts = await provider.request({ method: "eth_requestAccounts" });
       const ethAddress = firstAccount(accounts);
       if (!ethAddress) throw new Error("EVM wallet returned no valid account");
+      const [{ ensureWalletChain, walletChainId }, { toInjectiveAddress }] = await Promise.all([
+        import("./transport"),
+        import("./address"),
+      ]);
       await ensureWalletChain(provider, cfg);
       const stillSelected = resolveEvmProvider(walletId, { pinned: resolution });
       if (!stillSelected) throw new Error("The selected wallet provider changed; choose the wallet again");
@@ -272,6 +279,8 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       if (attempt.cancelled) throw new WalletConnectPairingCancelledError();
       if (!ethAddress) throw new Error("WalletConnect returned no valid account");
       const cfg = loadConfig();
+      const { ensureWalletChain, walletChainId } = await import("./transport");
+      if (attempt.cancelled) throw new WalletConnectPairingCancelledError();
       await ensureWalletChain(provider, cfg);
       if (attempt.cancelled) throw new WalletConnectPairingCancelledError();
       const activeChain = await walletChainId(provider);
@@ -387,6 +396,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     const cfg = loadConfig();
     let activeChain: bigint | null = null;
     try {
+      const { walletChainId } = await import("./transport");
       activeChain = await walletChainId(session.resolution.provider);
     } catch {
       // Keep the address visible but mark the session unwritable until the provider responds.

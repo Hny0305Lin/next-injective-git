@@ -35,6 +35,7 @@ export default function CommitsView({
     <div>
       <div className="toolbar">
         <select
+          name="ref"
           value={short}
           onChange={(e) => nav(`${base}/commits/${encodeURIComponent(e.target.value)}${search}`)}
           aria-label="branch or tag"

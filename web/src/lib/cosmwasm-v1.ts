@@ -8,8 +8,8 @@ import type { ModerationStatus, RefInfo, RepoInfo } from "./registry";
  * (observed roughly 40% "Failed to fetch"), which used to render the whole V1
  * surface unavailable in the Monitor because it was the only endpoint. The
  * Polkachu community endpoint serves the same chain and contract state and
- * answers plain GETs with CORS `*`, but rejects CORS preflights, so requests
- * routed there must not carry the custom snapshot-height header.
+ * answers plain GETs with CORS `*`. Neither endpoint allows the custom
+ * snapshot-height header on cross-origin browser requests.
  */
 export interface CosmWasmV1LcdEndpoint {
   /** Base URL serving both /cosmwasm and /cosmos LCD routes. */
@@ -17,9 +17,8 @@ export interface CosmWasmV1LcdEndpoint {
   /** Human-readable name used in diagnostics. */
   label: string;
   /**
-   * Whether the custom x-cosmos-block-height header may be sent. The header
-   * triggers a CORS preflight; endpoints whose preflight fails are queried
-   * header-less at their latest committed state instead of failing hard.
+   * Whether the endpoint supports x-cosmos-block-height without a browser
+   * CORS restriction.
    */
   pinnedHeightHeader: boolean;
 }
@@ -251,12 +250,12 @@ export async function queryCosmWasmV1<T>(query: JsonRecord): Promise<T> {
   let lastServerError: CosmWasmV1ArchiveError | null = null;
   for (const endpoint of endpointOrder()) {
     const url = `${endpoint.lcd}/cosmwasm/wasm/v1/contract/${COSMWASM_V1_ARCHIVE.contract}/smart/${encoded}`;
-    // The pinned-height header triggers a CORS preflight; endpoints whose
-    // preflight rejects custom headers are queried at their latest committed
-    // state instead. The archive is write-frozen, so the bounded drift is
-    // preferable to failing the read outright.
+    // Cross-origin browser reads use the write-frozen archive's committed
+    // state. The observed block height is reported separately in the UI.
     const headers: Record<string, string> = { Accept: "application/json" };
-    if (endpoint.pinnedHeightHeader) headers["x-cosmos-block-height"] = String(height);
+    if (endpoint.pinnedHeightHeader && (typeof window === "undefined" || window.location.origin === endpoint.lcd)) {
+      headers["x-cosmos-block-height"] = String(height);
+    }
     let response: Response;
     try {
       response = await fetchWithRetry(url, { method: "GET", headers });

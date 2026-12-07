@@ -43,9 +43,6 @@ export default function ArchiveOwner() {
     );
   }, [filter, repos]);
 
-  if (error) return <div className="error" role="alert">{error}</div>;
-  if (!repos) return <div className="spinner" aria-live="polite">querying archive...</div>;
-
   return (
     <div className="archive-owner-page">
       <div className="archive-owner-head">
@@ -54,21 +51,27 @@ export default function ArchiveOwner() {
           <h1>{owner.startsWith("inj1") ? `${owner.slice(0, 13)}...${owner.slice(-6)}` : `@${owner}`}</h1>
           <ContractTypeBadge kind="cosmwasm-v1" />
         </div>
-        <code title={address}>{address}</code>
+        <code title={address}>{repos ? address : "\u00a0"}</code>
       </div>
 
       <div className="dash-search archive-owner-search">
         <Search size={15} aria-hidden="true" />
         <input
           className="field"
+          name="repository-filter"
           value={filter}
+          disabled={!repos}
           onChange={(event) => setFilter(event.target.value)}
           placeholder="Find an archived repository..."
           aria-label="Find an archived repository"
         />
       </div>
 
-      {filtered.length === 0 ? (
+      {error ? (
+        <div className="error" role="alert">{error}</div>
+      ) : !repos ? (
+        <div className="spinner" role="status">querying archive...</div>
+      ) : filtered.length === 0 ? (
         <div className="surface-panel empty-state">
           <GitBranch size={22} />
           <h3>{repos.length === 0 ? "No archived repositories" : "No matching repositories"}</h3>

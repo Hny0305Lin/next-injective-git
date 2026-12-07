@@ -4,15 +4,18 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#0a0d13" />
-    <link rel="icon" type="image/png" sizes="128x128" href="/igit-image.png" />
+    <link rel="icon" type="image/webp" sizes="84x84" href="/igit-mark.webp" />
     <meta name="description" content="igit — decentralized Git hosting. Refs on Injective, packfiles on IPFS, no backend." />
     <title>igit — Git on Injective</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&family=JetBrains+Mono:wght@400;500;600&display=swap"
-      rel="stylesheet"
-    />
+    <style>html[data-skip-home-prerender] #root[data-prerendered] { display: none }</style>
+    <script>
+      if (location.pathname !== "/") document.documentElement.dataset.skipHomePrerender = "";
+      let savedTheme;
+      try { savedTheme = localStorage.getItem("igit_theme"); } catch {}
+      if (savedTheme === "dark" || (savedTheme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches)) {
+        document.documentElement.classList.add("dark");
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

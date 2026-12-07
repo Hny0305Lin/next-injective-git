@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import "./content.css";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AlertTriangle, ArrowRightLeft, Check, CheckCircle2, Copy, FileCode2, GitBranch, GitCommit, GitFork, LoaderCircle, Pencil, Save, Users, WalletCards, X } from "lucide-react";
 import { configForSuite, loadConfig } from "../../lib/chain";
@@ -580,6 +581,7 @@ export default function Repo({ contractKind = "evm-v2" }: RepoProps) {
             <div className="clone-command">
               <select
                 className="clone-protocol-select"
+                name="clone-protocol"
                 value={cloneProtocol}
                 onChange={(e) => setCloneProtocol(e.target.value as "igit" | "https")}
                 aria-label="clone protocol"

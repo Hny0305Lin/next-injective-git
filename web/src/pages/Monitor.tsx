@@ -44,7 +44,8 @@ import {
   TableRow,
 } from "../components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../components/ui/tooltip";
+import "./Monitor.css";
 import { Button } from "../components/ui/button";
 import {
   CONFIG_CHANGED_EVENT,
@@ -143,7 +144,7 @@ const INITIAL_SNAPSHOT: MonitorSnapshot = {
 };
 
 const REFRESH_INTERVAL_MS = 90_000;
-const TENDERMINT_WS_ENDPOINT = "wss://testnet.tm.injective.network/websocket";
+const TENDERMINT_WS_ENDPOINT = "wss://k8s.testnet.tm.injective.network/websocket";
 
 // These are intentionally public provider facts, not live storage metrics.
 // Provider capacity and credentials remain on the server-side archive monitor.
@@ -287,7 +288,7 @@ export default function Monitor() {
       (height) => apply({
         v1: {
           state: "healthy",
-          detail: `Read-only snapshot at block ${formatBlock(height)}`,
+          detail: `Archive endpoint observed at block ${formatBlock(height)}`,
           checkedAt,
           snapshotHeight: height,
         },
@@ -478,7 +479,7 @@ export default function Monitor() {
           description="Independent historical read-only surface"
         >
           <div className="monitor-source-meta">
-            <span><Box size={13} /> Snapshot <b>{formatBlock(snapshot.v1.snapshotHeight)}</b></span>
+            <span><Box size={13} /> Observed block <b>{formatBlock(snapshot.v1.snapshotHeight)}</b></span>
             <code title={COSMWASM_V1_ARCHIVE.contract}>{shortAddress(COSMWASM_V1_ARCHIVE.contract, 8)}</code>
           </div>
           <div className="monitor-link-row">
@@ -585,16 +586,18 @@ export default function Monitor() {
                 )}
               </CardHeader>
               <CardContent>
-                <div className="monitor-bars" aria-label="Activity distribution across the observed block window">
-                  {buckets.map((count, index) => (
-                    <Tooltip key={index}>
-                      <TooltipTrigger render={<span className="monitor-bar-slot" />}>
-                        <span className="monitor-bar" style={{ height: `${Math.max(8, (count / maxBucket) * 100)}%` }} />
-                      </TooltipTrigger>
-                      <TooltipContent>{count} event{count === 1 ? "" : "s"}</TooltipContent>
-                    </Tooltip>
-                  ))}
-                </div>
+                <TooltipProvider>
+                  <div className="monitor-bars" aria-label="Activity distribution across the observed block window">
+                    {buckets.map((count, index) => (
+                      <Tooltip key={index}>
+                        <TooltipTrigger render={<span className="monitor-bar-slot" />}>
+                          <span className="monitor-bar" style={{ height: `${Math.max(8, (count / maxBucket) * 100)}%` }} />
+                        </TooltipTrigger>
+                        <TooltipContent>{count} event{count === 1 ? "" : "s"}</TooltipContent>
+                      </Tooltip>
+                    ))}
+                  </div>
+                </TooltipProvider>
                 <div className="monitor-chart-footer">
                   <span>{activityLoading ? "Checking activity" : snapshot.activityError || `${snapshot.activity.length} decoded events returned`}</span>
                   <span>{EVM_ACTIVITY_BLOCK_WINDOW.toLocaleString()} block sample</span>
@@ -704,7 +707,7 @@ export default function Monitor() {
             <div>
               <AlertTitle>Suite v1 is read-only</AlertTitle>
               <AlertDescription>
-                The archive remains available at a session snapshot. Migration to Suite v3 or later is required and is not available from this page.
+                The archive remains available for read-only browsing. Migration to Suite v3 or later is required and is not available from this page.
               </AlertDescription>
             </div>
           </Alert>
@@ -716,7 +719,7 @@ export default function Monitor() {
             <CardContent className="monitor-migration-grid">
               <div><span>Network</span><b>{COSMWASM_V1_ARCHIVE.network}</b></div>
               <div><span>Contract</span><code title={COSMWASM_V1_ARCHIVE.contract}>{shortAddress(COSMWASM_V1_ARCHIVE.contract, 10)}</code></div>
-              <div><span>Snapshot height</span><b>{formatBlock(snapshot.v1.snapshotHeight)}</b></div>
+              <div><span>Observed block</span><b>{formatBlock(snapshot.v1.snapshotHeight)}</b></div>
               <div><span>Access</span><Badge variant="outline" className="monitor-badge-warning">Read-only</Badge></div>
               <Separator className="monitor-migration-separator" />
               <div className="monitor-link-row monitor-migration-links">

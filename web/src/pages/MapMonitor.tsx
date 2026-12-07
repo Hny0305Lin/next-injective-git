@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
+import type * as Leaflet from "leaflet";
+import "./MapMonitor.css";
 import {
   Activity,
   Archive as ArchiveIcon,
@@ -169,17 +169,17 @@ const POPUP_REPO_ROW_LIMIT = 10;
 
 // On-demand endpoint pings for the map pins. A pin is probed only while its
 // stop is the active tour target (or was just clicked); nothing polls the
-// other endpoints in the background. Each run takes a few no-cors HEAD
-// samples (DNS + TCP + TLS + headers; the opaque body is never read, so the
-// endpoints' CORS headers don't matter). Successful samples join a small
-// rolling window whose AVERAGE is displayed, and each entry stays valid for
+// other endpoints in the background. Gateway probes check a known CID.
+// Storage providers use no-cors HEAD to measure time to response headers.
+// Successful samples join a rolling window whose average is displayed.
+// Each entry stays valid for
 // POINT_PROBE_TTL_MS. Entries are persisted, so reopening the page inside
 // the window keeps the last average without touching the network.
 const POINT_PROBE_TIMEOUT_MS = 8_000;
 const POINT_PROBE_SAMPLES = 3;
 const POINT_PROBE_SAMPLE_CAP = 9;
 const POINT_PROBE_TTL_MS = 180_000;
-const POINT_PROBE_STORAGE_KEY = "igit-mapmonitor-point-probe";
+const POINT_PROBE_STORAGE_KEY = "igit-mapmonitor-point-probe-v2";
 
 const POINT_PROBE_TARGETS: readonly { id: string; gateway: boolean; url: string }[] = [
   { id: "hk-gateway", gateway: true, url: "https://igit-hk.haohanyh.ovh" },
@@ -215,11 +215,16 @@ async function probeEndpointLatency(url: string): Promise<number> {
   }
 }
 
-async function samplePointLatency(url: string): Promise<number[]> {
+async function samplePointLatency(url: string, gateway: boolean): Promise<number[]> {
   const samples: number[] = [];
   for (let index = 0; index < POINT_PROBE_SAMPLES; index += 1) {
     try {
-      samples.push(await probeEndpointLatency(url));
+      if (gateway) {
+        const result = await probeGatewayFromBrowser(url, { sampleCount: 1, timeoutMs: POINT_PROBE_TIMEOUT_MS });
+        if (result.ok && result.latencyMs !== null) samples.push(result.latencyMs);
+      } else {
+        samples.push(await probeEndpointLatency(url));
+      }
     } catch {
       // Unreachable sample; reachability needs only one success.
     }
@@ -285,7 +290,7 @@ function pinHtml(kind: InfraKind, active: boolean, status: PointLiveStatus): str
 // HTML dot markers instead of SVG circleMarkers: icons are counter-scaled by
 // Leaflet during zoom/flyTo animations, so their pixel size stays constant
 // while the map pane is being scaled. SVG circles would visually balloon.
-function dotIcon(kind: InfraKind, active: boolean, status: PointLiveStatus): L.DivIcon {
+function dotIcon(L: typeof Leaflet, kind: InfraKind, active: boolean, status: PointLiveStatus): Leaflet.DivIcon {
   return L.divIcon({
     className: "mapmonitor-pin",
     html: pinHtml(kind, active, status),
@@ -297,7 +302,7 @@ function dotIcon(kind: InfraKind, active: boolean, status: PointLiveStatus): L.D
 // Smaller companion dot for anycast edge cities; every edge lights up red
 // and pulses while its parent point is the active tour stop (the parent's
 // main dot then keeps its normal kind color).
-function edgeIcon(): L.DivIcon {
+function edgeIcon(L: typeof Leaflet): Leaflet.DivIcon {
   return L.divIcon({
     className: "mapmonitor-pin",
     html: edgeDotHtml(),
@@ -605,9 +610,9 @@ function escapeHtml(value: string): string {
 // comes from the provider registry (OpenStreetMap by default, or another
 // XYZ provider selected at build time). Coordinates are WGS-84 [lat, lng],
 // which is exactly what both the tour data and the OSM tiles use.
-function createLeafletEngine(element: HTMLElement, cb: EngineCallbacks, basemap: BasemapDefinition = ACTIVE_BASEMAP): MapEngine {
-  const markers = new Map<string, L.Marker>();
-  const edgeMarkers = new Map<string, L.Marker[]>();
+function createLeafletEngine(L: typeof Leaflet, element: HTMLElement, cb: EngineCallbacks, basemap: BasemapDefinition = ACTIVE_BASEMAP): MapEngine {
+  const markers = new Map<string, Leaflet.Marker>();
+  const edgeMarkers = new Map<string, Leaflet.Marker[]>();
   let activePointId = "";
   let paused = false;
   const map = L.map(element, {
@@ -635,7 +640,7 @@ function createLeafletEngine(element: HTMLElement, cb: EngineCallbacks, basemap:
   syncLabels();
 
   for (const [index, point] of INFRA_POINTS.entries()) {
-    const marker = L.marker(point.latlng, { icon: dotIcon(point.kind, false, cb.statusFor(point)), title: point.name })
+    const marker = L.marker(point.latlng, { icon: dotIcon(L, point.kind, false, cb.statusFor(point)), title: point.name })
       .addTo(map)
       .bindPopup(cb.buildPopup(point));
     marker.on("click", () => cb.onStopClick(index));
@@ -646,7 +651,7 @@ function createLeafletEngine(element: HTMLElement, cb: EngineCallbacks, basemap:
     edgeMarkers.set(
       point.id,
       point.edges.map((edge) =>
-        L.marker(edge.latlng, { icon: edgeIcon(), title: `${point.name} · ${edge.name}` })
+        L.marker(edge.latlng, { icon: edgeIcon(L), title: `${point.name} · ${edge.name}` })
           .bindPopup(`<strong>${edge.name}</strong><br/>${point.name} edge`),
       ),
     );
@@ -672,7 +677,7 @@ function createLeafletEngine(element: HTMLElement, cb: EngineCallbacks, basemap:
           continue;
         }
         if (!map.hasLayer(marker)) marker.addTo(map);
-        marker.setIcon(dotIcon(candidate.kind, active, cb.statusFor(candidate)));
+        marker.setIcon(dotIcon(L, candidate.kind, active, cb.statusFor(candidate)));
         marker.setZIndexOffset(active ? 1000 : 0);
       }
       if (hasEdges) {
@@ -691,7 +696,7 @@ function createLeafletEngine(element: HTMLElement, cb: EngineCallbacks, basemap:
       for (const candidate of INFRA_POINTS) {
         const marker = markers.get(candidate.id);
         if (marker == null) continue;
-        marker.setIcon(dotIcon(candidate.kind, candidate.id === activePointId, cb.statusFor(candidate)));
+        marker.setIcon(dotIcon(L, candidate.kind, candidate.id === activePointId, cb.statusFor(candidate)));
         marker.getPopup()?.setContent(cb.buildPopup(candidate));
       }
     },
@@ -725,6 +730,7 @@ export default function MapMonitor() {
   // The auto-tour holds off while the user explores after a marker click.
   const pauseUntilRef = useRef(0);
   const [mapReady, setMapReady] = useState(false);
+  const [mapError, setMapError] = useState(false);
   const [noticeVisible, setNoticeVisible] = useState(false);
   const [noticeResolved, setNoticeResolved] = useState(false);
   const noticeVisibleRef = useRef(false);
@@ -929,7 +935,7 @@ export default function MapMonitor() {
       (height) => apply({
         v1: {
           state: "healthy",
-          detail: `Read-only snapshot at block ${formatBlock(height)}`,
+          detail: `Archive endpoint observed at block ${formatBlock(height)}`,
           checkedAt,
           snapshotHeight: height,
         },
@@ -1021,13 +1027,14 @@ export default function MapMonitor() {
   const inflightPointProbesRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
+    if (!mapReady) return;
     const target = POINT_PROBE_TARGET_MAP.get(current.id);
     if (target == null) return;
     const cached = pointProbes[current.id];
     if (cached != null && Date.now() - cached.sampledAt < POINT_PROBE_TTL_MS) return;
     if (inflightPointProbesRef.current.has(current.id)) return;
     inflightPointProbesRef.current.add(current.id);
-    void samplePointLatency(target.url).then((samples) => {
+    void samplePointLatency(target.url, target.gateway).then((samples) => {
       inflightPointProbesRef.current.delete(current.id);
       setPointProbes((prev) => {
         const previous = prev[current.id];
@@ -1046,7 +1053,7 @@ export default function MapMonitor() {
         };
       });
     });
-  }, [current, pointProbes]);
+  }, [current, mapReady, pointProbes]);
 
   // Persist the ping cache so a reopen inside the TTL window reuses it.
   useEffect(() => {
@@ -1127,10 +1134,7 @@ export default function MapMonitor() {
     engineRef.current?.refresh();
   }, [buildPopup, statusFor, mapReady]);
 
-  // Create the map engine: a single Leaflet instance over the configured
-  // basemap (OpenStreetMap by default; see ../lib/basemaps). There is no
-  // third-party map SDK and no key to negotiate, so booting is synchronous.
-  // The 45s tour timer lives here too.
+  // The 45s tour starts once the map engine is ready.
   useEffect(() => {
     // Resolve the first-visit notice before requesting map tiles. The modal
     // can render immediately while Leaflet and the tile network stay idle.
@@ -1149,20 +1153,25 @@ export default function MapMonitor() {
       statusFor: (point) => statusForRef.current(point),
     };
 
-    if (element.isConnected) {
-      engineRef.current = createLeafletEngine(element, callbacks, ACTIVE_BASEMAP);
+    let cancelled = false;
+    let tourTimer: number | undefined;
+    void import("./mapmonitor-leaflet").then(({ default: L }) => {
+      if (cancelled || !element.isConnected) return;
+      engineRef.current = createLeafletEngine(L, element, callbacks, ACTIVE_BASEMAP);
       engineRef.current.setPaused(noticeVisibleRef.current);
       setMapReady(true);
-    }
-
-    const tourTimer = window.setInterval(() => {
-      // Skip the tick while the post-click grace window is open.
-      if (noticeVisibleRef.current || Date.now() < pauseUntilRef.current) return;
-      setActiveIndex((index) => (index + 1) % INFRA_POINTS.length);
-    }, TOUR_INTERVAL_MS);
+      tourTimer = window.setInterval(() => {
+        // Skip the tick while the post-click grace window is open.
+        if (noticeVisibleRef.current || Date.now() < pauseUntilRef.current) return;
+        setActiveIndex((index) => (index + 1) % INFRA_POINTS.length);
+      }, TOUR_INTERVAL_MS);
+    }).catch(() => {
+      if (!cancelled) setMapError(true);
+    });
 
     return () => {
-      window.clearInterval(tourTimer);
+      cancelled = true;
+      if (tourTimer !== undefined) window.clearInterval(tourTimer);
       engineRef.current?.destroy();
       engineRef.current = null;
     };
@@ -1192,6 +1201,7 @@ export default function MapMonitor() {
 
       <div className="mapmonitor-map-wrap">
         <div ref={mapElementRef} className="mapmonitor-map" aria-label="World map with igit infrastructure endpoints" />
+        {mapError && <div className="error" role="alert">The map could not load. Reload the page to try again.</div>}
         <div
           className={`mapmonitor-focus-card${compact ? " compact" : ""}${openCard === "focus" ? " open" : ""}`}
           aria-live="polite"

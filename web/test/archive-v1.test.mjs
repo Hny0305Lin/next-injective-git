@@ -108,6 +108,24 @@ test("V1 smart queries retry one transient network failure", async () => {
   assert.equal(queryCalls, 2);
 });
 
+test("V1 cross-origin browser reads use a simple GET on the sentry LCD", async (t) => {
+  let queryCalls = 0;
+  globalThis.window = { location: { origin: "https://igit.xyz" } };
+  t.after(() => { delete globalThis.window; });
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.ok(String(url).startsWith(COSMWASM_V1_LCD_ENDPOINTS[0].lcd));
+    if (String(url).endsWith("/blocks/latest")) {
+      return jsonResponse({ block: { header: { height: "12345" } } });
+    }
+    queryCalls += 1;
+    assert.equal(init.method, "GET");
+    assert.equal(init.headers["x-cosmos-block-height"], undefined);
+    return jsonResponse({ data: { ok: true } });
+  });
+  assert.deepEqual(await queryCosmWasmV1({ config: {} }), { ok: true });
+  assert.equal(queryCalls, 1);
+});
+
 test("V1 repository and ref queries map protocol fields and paginate", async () => {
   const firstPage = Array.from({ length: 100 }, (_, index) => repo(`repo-${String(index).padStart(3, "0")}`));
   const calls = [];

@@ -20,7 +20,7 @@ test("browser gateway probe uses the median of three sequential responses", asyn
       await Promise.resolve();
       calls.push({ url: String(url), init });
       active -= 1;
-      return { status: 400, body: { cancel: async () => {} } };
+      return new Response(null, { status: 200 });
     },
   });
 
@@ -28,31 +28,31 @@ test("browser gateway probe uses the median of three sequential responses", asyn
   assert.equal(calls.length, 3);
   assert.equal(maxActive, 1, "samples for one gateway must not overlap");
   assert.equal(result.ok, true);
-  assert.equal(result.status, 400);
+  assert.equal(result.status, 200);
   assert.equal(result.latencyMs, 50);
   assert.equal(result.sampleCount, 3);
   assert.equal(result.responseSamples, 3);
   assert.equal(result.reachableSamples, 3);
   assert.equal(result.source, "browser");
   assert.equal(result.error, undefined);
-  assert.deepEqual(calls.map((call) => call.url), Array(3).fill("https://gateway.example/ipfs/"));
+  assert.deepEqual(calls.map((call) => call.url), Array(3).fill("https://gateway.example/ipfs/QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG/"));
   assert.equal(calls.every((call) => call.init.method === "HEAD" && call.init.cache === "no-store"), true);
 });
 
 test("browser gateway probe degrades partial results without hiding the median", async () => {
   const clock = [0, 10, 20, 50, 60, 100];
-  const outcomes = [400, 502, new Error("offline")];
+  const outcomes = [404, 206, new Error("offline")];
   const result = await probeGatewayFromBrowser("https://gateway.example", {
     now: () => clock.shift(),
     fetchImpl: async () => {
       const outcome = outcomes.shift();
       if (outcome instanceof Error) throw outcome;
-      return { status: outcome, body: { cancel: async () => {} } };
+      return new Response(null, { status: outcome });
     },
   });
 
   assert.equal(result.ok, false);
-  assert.equal(result.status, 400);
+  assert.equal(result.status, 404);
   assert.equal(result.latencyMs, 20);
   assert.equal(result.responseSamples, 2);
   assert.equal(result.reachableSamples, 1);

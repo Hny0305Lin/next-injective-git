@@ -23,6 +23,7 @@ import {
 } from "../lib/cosmwasm-v1";
 import { addressUsername, listRepos, loadConfig, resolveOwner, timeAgo, type RepoInfo } from "../lib/chain";
 import { truncateAddress } from "../lib/utils";
+import "./Search.css";
 
 /** One repository row contributed by a resolved owner query. */
 interface OwnerRepoRow {

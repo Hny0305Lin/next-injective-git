@@ -257,7 +257,7 @@ test("MapMonitor mounts the notice component", async () => {
   assert.match(page, /setPaused\(nextPaused: boolean\)/);
   assert.match(page, /if \(paused\) map\.stop\(\)/);
   assert.match(page, /noticeVisibleRef\.current \|\| Date\.now\(\) < pauseUntilRef\.current/);
-  const styles = await source("../src/styles.css");
+  const styles = await source("../src/pages/MapMonitor.css");
   assert.match(styles, /mapmonitor-boundary-overlay \{[\s\S]*?backdrop-filter: none !important/);
   assert.match(styles, /mapmonitor-page\.mapmonitor-notice-open[\s\S]*?animation-play-state: paused/);
 });

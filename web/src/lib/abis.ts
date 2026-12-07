@@ -9,7 +9,7 @@ export type SuiteModuleKey =
   | "badge"
   | "release";
 
-export const SUITE_VERSION = 3n;
+export { V3_IPFS as SUITE_VERSION, V4_BYOS as SUITE_SUCCESSOR_VERSION } from "./suite-compat";
 
 export const MODULE_IDS: Record<SuiteModuleKey, Hex> = {
   core: keccak256(toHex("igit.module.repository-core")),
@@ -143,7 +143,6 @@ export const activityAbis = [coreAbi, moderationAbi, economicAbi, badgeAbi] as c
 // The storage-neutral successor suite (contracts/evm-v4-byos) speaks a
 // commitment-shaped ref ABI. It is dispatched by suite version, never mixed
 // with the legacy v3 core ABI.
-export const SUITE_SUCCESSOR_VERSION = 4n;
 
 export const successorCoreAbi = parseAbi([
   "error LocatorNotFound(address owner,string name)",

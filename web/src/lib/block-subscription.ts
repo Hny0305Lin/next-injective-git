@@ -19,19 +19,22 @@ interface TendermintNewBlockHeaderEvent {
   };
 }
 
+interface TendermintEvent {
+  type?: string;
+  value?: TendermintNewBlockHeaderEvent;
+}
+
 interface TendermintSubscribeResult {
   query?: string;
+  data?: TendermintEvent;
 }
 
 interface TendermintRpcMessage {
   id?: string | number;
   jsonrpc?: string;
-  result?: TendermintSubscribeResult | Record<string, unknown>;
+  result?: TendermintSubscribeResult;
   error?: { code?: number; message?: string; data?: string };
-  data?: {
-    type?: string;
-    value?: TendermintNewBlockHeaderEvent;
-  };
+  data?: TendermintEvent;
 }
 
 const WEBSOCKET_RECONNECT_INITIAL_MS = 1_000;
@@ -115,9 +118,6 @@ export class BlockSubscriptionManager {
       this.ws = new WebSocket(this.endpoint);
 
       this.ws.onopen = () => {
-        this.failureCount = 0;
-        this.currentDelay = WEBSOCKET_RECONNECT_INITIAL_MS;
-        this.setConnectionState("connected");
         this.subscribeToNewBlockHeaders();
       };
 
@@ -177,30 +177,27 @@ export class BlockSubscriptionManager {
   private handleMessage(data: string): void {
     try {
       const message = JSON.parse(data) as TendermintRpcMessage;
+      const isSubscription = message.id === "1" || message.id === 1;
 
-      // Handle subscription confirmation
-      if (message.id === "1" && message.result) {
+      if (isSubscription && message.error) {
+        // Let onclose count the failed attempt and reconnect or fall back.
+        this.ws?.close();
         return;
       }
 
-      // Handle subscription error
-      if (message.id === "1" && message.error) {
-        this.failureCount++;
-        if (this.failureCount >= WEBSOCKET_MAX_FAILURES) {
-          this.isPollingFallback = true;
-          this.disconnect();
-          this.startPollingFallback();
-        }
-        return;
+      if (isSubscription && message.result) {
+        this.failureCount = 0;
+        this.currentDelay = WEBSOCKET_RECONNECT_INITIAL_MS;
+        this.setConnectionState("connected");
       }
 
-      // Handle NewBlockHeader event
-      if (message.data?.type === "tendermint/event/NewBlockHeader") {
-        const header = message.data.value?.header;
+      const event = message.result?.data ?? message.data;
+      if (event?.type === "tendermint/event/NewBlockHeader") {
+        const header = event.value?.header;
         if (header?.height && header?.time) {
           const blockNumber = BigInt(header.height);
-          const timestamp = Math.floor(new Date(header.time).getTime() / 1000);
-          this.notifyBlockUpdate({ blockNumber, timestamp });
+          const timestamp = Math.floor(Date.parse(header.time) / 1000);
+          if (Number.isFinite(timestamp)) this.notifyBlockUpdate({ blockNumber, timestamp });
         }
       }
     } catch {
@@ -220,13 +217,14 @@ export class BlockSubscriptionManager {
     this.currentDelay = Math.min(this.currentDelay * 2, WEBSOCKET_RECONNECT_MAX_MS);
   }
 
-  private async startPollingFallback(): Promise<void> {
+  private startPollingFallback(): void {
     this.setConnectionState("polling");
     this.clearTimers();
 
     const poll = async () => {
       try {
         const blockNumberHex = await rpcRequest<Hex>(this.cfg, "eth_blockNumber");
+        if (this.pollingTimer !== timer) return;
         const blockNumber = BigInt(blockNumberHex);
         const timestamp = Math.floor(Date.now() / 1000);
         this.notifyBlockUpdate({ blockNumber, timestamp });
@@ -235,11 +233,9 @@ export class BlockSubscriptionManager {
       }
     };
 
-    // Immediate first poll
-    await poll();
-
-    // Schedule recurring polls
-    this.pollingTimer = window.setInterval(() => void poll(), POLLING_FALLBACK_INTERVAL_MS);
+    const timer = window.setInterval(() => void poll(), POLLING_FALLBACK_INTERVAL_MS);
+    this.pollingTimer = timer;
+    void poll();
   }
 
   private clearTimers(): void {

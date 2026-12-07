@@ -14,6 +14,9 @@ import {
 import { refShapeForVersion } from "./suite-compat";
 import { fetchVerifiedManifest } from "./successorReader";
 import { configuredSuiteDirectories, configForSuite, type AppConfig } from "./profile";
+import { cachedRepoQuery, clearQueryCache } from "./repo-query-cache";
+
+export { clearQueryCache } from "./repo-query-cache";
 
 export type ModerationStatus = "active" | "frozen" | "delisted";
 
@@ -108,8 +111,6 @@ interface RawRef {
 }
 
 const PAGE_SIZE = 64n;
-const queryCache = new Map<string, { value: unknown; timestamp: number }>();
-const CACHE_TTL_MS = 30_000;
 const MAX_REPOSITORY_NAME_BYTES = 64;
 const MAX_DESCRIPTION_BYTES = 1024;
 const MAX_DEFAULT_BRANCH_BYTES = 64;
@@ -319,21 +320,9 @@ async function mapRepository(cfg: AppConfig, raw: RawRepository, binding: SuiteB
   };
 }
 
-async function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
-  const hit = queryCache.get(key);
-  if (hit && Date.now() - hit.timestamp < CACHE_TTL_MS) return hit.value as T;
-  const value = await load();
-  queryCache.set(key, { value, timestamp: Date.now() });
-  return value;
-}
-
-export function clearQueryCache(): void {
-  queryCache.clear();
-}
-
 async function resolveRepoSingleDir(cfg: AppConfig, owner: string, repo: string): Promise<ResolvedRepo> {
   const requestedOwner = toEvmAddress(owner);
-  return cached(`repo:${cfg.profile}:${cfg.suiteDirectory}:${requestedOwner}:${repo}`, async () => {
+  return cachedRepoQuery(`repo:${cfg.profile}:${cfg.suiteDirectory}:${requestedOwner}:${repo}`, async () => {
     const binding = await verifySuite(cfg);
     let result: unknown;
     try {

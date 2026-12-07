@@ -74,7 +74,7 @@ export default function Archive() {
             <h1>Repository archive</h1>
             <ContractTypeBadge kind="cosmwasm-v1" />
           </div>
-          <p>Historical repositories from the original Injective CosmWasm contract, shown in a live read-only snapshot.</p>
+          <p>Browse historical repositories from the original Injective CosmWasm contract in read-only mode.</p>
         </div>
       </div>
 
@@ -84,7 +84,7 @@ export default function Archive() {
         <span title={COSMWASM_V1_ARCHIVE.contract}>
           <b>Contract</b><code>{truncateAddress(COSMWASM_V1_ARCHIVE.contract, 13, 6)}</code>
         </span>
-        <span><b>Snapshot block</b>{snapshotBlock ?? "Loading"}</span>
+        <span><b>Observed block</b>{snapshotBlock ?? "Loading"}</span>
       </div>
 
       <section className="archive-lookup" aria-labelledby="archive-lookup-title">
@@ -99,6 +99,7 @@ export default function Archive() {
             <span>Owner</span>
             <input
               className="field mono"
+              name="owner"
               value={owner}
               onChange={(event) => setOwner(event.target.value)}
               placeholder="inj1... or historical username"
@@ -109,6 +110,7 @@ export default function Archive() {
             <span>Repository</span>
             <input
               className="field"
+              name="repository"
               value={repo}
               onChange={(event) => setRepo(event.target.value)}
               placeholder="optional"

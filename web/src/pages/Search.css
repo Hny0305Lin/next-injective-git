@@ -1,0 +1,117 @@
+/* Dedicated search page (/search) */
+.search-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.search-page-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.search-page-head h1 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.search-exact-card,
+.search-owner-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--fg);
+  text-decoration: none;
+}
+.search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.search-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 14px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--fg);
+}
+.search-result:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.search-result-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.9rem;
+}
+.search-result-meta {
+  font-size: 0.75rem;
+}
+.search-empty p {
+  margin: 4px 0;
+}
+.search-meta {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+/* Search page: inline loading hint (kept next to the query, not pinned right) */
+.search-page-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-muted);
+  font-size: 0.72rem;
+}
+
+/* Inline V1 archive section (full width, matches the result rows above) */
+.search-archive {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.search-archive-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+  color: var(--fg);
+  font-size: 0.8rem;
+  cursor: pointer;
+  text-align: left;
+}
+.search-archive-toggle:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+.search-archive-toggle-label {
+  flex: 1;
+}
+.search-archive-chev {
+  transition: transform 0.15s ease;
+  color: var(--fg-muted);
+}
+.search-archive-chev.open {
+  transform: rotate(180deg);
+}
+.search-archive-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.search-archive-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+}

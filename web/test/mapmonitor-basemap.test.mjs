@@ -84,7 +84,10 @@ test("MapMonitor renders a single Leaflet engine over the configured basemap", a
   // The tile layer comes from the registry, and the attribution control stays
   // on because the tile provider's licence requires the credit.
   assert.match(page, /import \{ ACTIVE_BASEMAP, type BasemapDefinition \} from "\.\.\/lib\/basemaps"/);
-  assert.match(page, /function createLeafletEngine\(element: HTMLElement, cb: EngineCallbacks, basemap: BasemapDefinition = ACTIVE_BASEMAP\)/);
+  assert.match(page, /function createLeafletEngine\(L: typeof Leaflet, element: HTMLElement, cb: EngineCallbacks, basemap: BasemapDefinition = ACTIVE_BASEMAP\)/);
+  assert.match(page, /import\("\.\/mapmonitor-leaflet"\)/);
+  const leaflet = await source("../src/pages/mapmonitor-leaflet.ts");
+  assert.match(leaflet, /import "leaflet\/dist\/leaflet\.css"/);
   assert.match(page, /L\.tileLayer\(basemap\.urlTemplate, \{/);
   assert.match(page, /attribution: basemap\.attribution/);
   // Leaflet's own control is added explicitly (bottom-left, no "Leaflet"

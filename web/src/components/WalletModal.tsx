@@ -5,6 +5,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { isWalletInstalled, subscribeWalletProviders, SUPPORTED_WALLETS } from "../lib/wallet";
 import { useWallet } from "../lib/WalletContext";
 import "../lib/wallet-icons";
+import "./WalletModal.css";
 
 // A compact injected EVM wallet picker for Suite transactions.
 export function WalletModal({ onClose }: { onClose: () => void }) {

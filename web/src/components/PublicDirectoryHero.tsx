@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Compass, Gauge, HardDrive, LayoutDashboard, Settings2 } from "lucide-react";
 
 type HeroVariant = "discover" | "dashboard" | "monitor" | "ipfs" | "settings";
@@ -75,7 +75,8 @@ function chooseWatermark() {
 export function PublicDirectoryHero({ variant = "discover" }: PublicDirectoryHeroProps) {
   const content = HERO_CONTENT[variant];
   const Icon = HERO_ICONS[variant];
-  const [watermark] = useState(chooseWatermark);
+  const [watermark, setWatermark] = useState<(typeof INJECTIVE_WATERMARKS)[number]>();
+  useEffect(() => setWatermark(chooseWatermark()), []);
 
   return (
     <section className="discover-hero public-directory-hero" aria-label={content.eyebrow}>
@@ -85,12 +86,14 @@ export function PublicDirectoryHero({ variant = "discover" }: PublicDirectoryHer
         <p>{content.description}</p>
       </div>
       <div className="discover-hero-icon"><Icon size={22} aria-hidden="true" /></div>
-      <img
-        className={`injective-watermark injective-watermark-${watermark.kind}`}
-        src={watermark.src}
-        alt=""
-        aria-hidden="true"
-      />
+      {watermark && (
+        <img
+          className={`injective-watermark injective-watermark-${watermark.kind}`}
+          src={watermark.src}
+          alt=""
+          aria-hidden="true"
+        />
+      )}
     </section>
   );
 }

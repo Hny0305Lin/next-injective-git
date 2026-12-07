@@ -34,6 +34,9 @@ import {
   providerErrorCode,
 } from "./errors";
 import { networkProfile, type AppConfig } from "./profile";
+import { notifyVerificationEvent } from "./verification-events";
+
+export { onVerificationEvent } from "./verification-events";
 
 export interface Eip1193 {
   request(args: { method: string; params?: unknown[] }): Promise<unknown>;
@@ -64,18 +67,6 @@ const VERIFY_TTL_MS = 30_000;
 const verificationCache = new Map<string, { value: SuiteBinding; timestamp: number }>();
 const verificationPending = new Map<string, Promise<SuiteBinding>>();
 const transactionLocks = new WeakSet<object>();
-
-type VerificationListener = (event: { type: "started" | "completed" | "cached" }) => void;
-const verificationListeners = new Set<VerificationListener>();
-
-export function onVerificationEvent(listener: VerificationListener): () => void {
-  verificationListeners.add(listener);
-  return () => verificationListeners.delete(listener);
-}
-
-function notifyVerificationEvent(type: "started" | "completed" | "cached"): void {
-  verificationListeners.forEach((listener) => listener({ type }));
-}
 
 const RECEIPT_ATTEMPTS = 120;
 const RECEIPT_INTERVAL_MS = 1_000;

@@ -1,5 +1,7 @@
 export const BROWSER_GATEWAY_PROBE_SAMPLE_COUNT = 3;
 export const BROWSER_GATEWAY_PROBE_TIMEOUT_MS = 8_000;
+// A known public IPFS directory exercises the gateway's content route.
+const GATEWAY_PROBE_CID = "QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG";
 
 export interface BrowserGatewayProbeResult {
   ok: boolean;
@@ -100,7 +102,7 @@ async function probeGatewayOnce(
       ? response.status
       : null;
     return {
-      ok: status !== null && status < 500,
+      ok: response.ok,
       status,
       latencyMs: elapsedMs(started, now),
     };
@@ -127,7 +129,7 @@ export async function probeGatewayFromBrowser(
 ): Promise<BrowserGatewayProbeResult> {
   if (typeof fetchImpl !== "function") throw new Error("fetch is unavailable");
   if (!Number.isInteger(sampleCount) || sampleCount < 1) throw new Error("sample count must be a positive integer");
-  const endpoint = `${gateway.replace(/\/+$/, "")}/ipfs/`;
+  const endpoint = `${gateway.replace(/\/+$/, "")}/ipfs/${GATEWAY_PROBE_CID}/`;
   const samples: GatewayProbeSample[] = [];
 
   for (let index = 0; index < sampleCount; index += 1) {

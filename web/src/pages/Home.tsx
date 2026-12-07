@@ -4,24 +4,18 @@ import {
   Plus,
   Search,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { suiteRepositoryPath } from "../lib/repository-path";
-import {
-  formatError,
-  isSuiteDirectoryConfigured,
-  listRepos,
-  loadConfig,
-  resolveOwner,
-  timeAgo,
-  type RepoInfo,
-} from "../lib/chain";
+import { formatError } from "../lib/errors";
+import { isSuiteDirectoryConfigured, type AppConfig } from "../lib/profile";
+import type { RepoInfo } from "../lib/registry";
+import { timeAgo } from "../lib/utils";
 import { useWallet } from "../lib/WalletContext";
 import { ContractTypeBadge } from "../components/ContractTypeBadge";
 import { PublicDirectoryHero } from "../components/PublicDirectoryHero";
 
-export default function Home() {
-  const cfg = useMemo(() => loadConfig(), []);
+export default function Home({ cfg }: { cfg: AppConfig }) {
   const { address, connected, openWalletModal } = useWallet();
   const [repos, setRepos] = useState<RepoInfo[] | null>(null);
   const [repoFilter, setRepoFilter] = useState("");
@@ -30,24 +24,30 @@ export default function Home() {
 
   useEffect(() => {
     setErr("");
+    if (!address || !suiteConfigured) {
+      setRepos([]);
+      return;
+    }
+    let cancelled = false;
     setRepos(null);
     (async () => {
       try {
-        if (address) {
-          if (!suiteConfigured) {
-            setRepos([]);
-            return;
-          }
-          const owner = await resolveOwner(cfg, address);
-          setRepos(await listRepos(cfg, owner));
-        } else {
-          setRepos([]);
-        }
+        const [{ resolveOwner }, { listRepos }] = await Promise.all([
+          import("../lib/modules"),
+          import("../lib/registry"),
+        ]);
+        if (cancelled) return;
+        const owner = await resolveOwner(cfg, address);
+        if (cancelled) return;
+        const nextRepos = await listRepos(cfg, owner);
+        if (!cancelled) setRepos(nextRepos);
       } catch (error) {
+        if (cancelled) return;
         console.error("[repositories] load failed:", error);
         setErr(formatError(error));
       }
     })();
+    return () => { cancelled = true; };
   }, [address, cfg, suiteConfigured]);
 
   const normalizedFilter = repoFilter.trim().toLowerCase();
@@ -76,7 +76,7 @@ export default function Home() {
       <div className="overview-strip" aria-label="Workspace overview">
         <div className="overview-item">
           <span><GitBranch size={15} /> Repositories</span>
-          <strong>{repos ? repos.length : "-"}</strong>
+          <strong>{repos?.length ?? (address ? "-" : 0)}</strong>
         </div>
         <div className="overview-item">
           <span><CircleDot size={15} /> Network</span>
@@ -115,13 +115,13 @@ export default function Home() {
           </div>
         )}
 
-        {!repos && !err && (
+        {address && !repos && !err && (
           <div className="surface-panel empty-state">
             <div className="spinner" aria-live="polite">Loading repositories...</div>
           </div>
         )}
 
-        {repos && repos.length === 0 && !address && (
+        {!address && (
           <div className="surface-panel empty-state">
             <GitBranch size={22} />
             <h3>Connect your workspace</h3>

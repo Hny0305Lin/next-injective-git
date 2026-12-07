@@ -24,14 +24,13 @@ import {
 } from "lucide-react";
 import { Icon as IconifyIcon } from "@iconify/react/offline";
 import { createPortal } from "react-dom";
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Link, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import AccountMenu from "./components/AccountMenu";
 import Toast from "./components/Toast";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert";
 import { Button } from "./components/ui/button";
-import { WalletModal } from "./components/WalletModal";
 import { useWallet } from "./lib/WalletContext";
 import { DOCS_URL, buildSearchPath, matchPageSuggestion, parseSearchQuery } from "./lib/search";
 import { SEARCH_PREFIXES, parseSearchScope, searchSubmitTarget } from "./lib/search-prefix";
@@ -45,26 +44,26 @@ import {
 } from "./lib/search-history";
 
 import { ContractTypeBadge } from "./components/ContractTypeBadge";
-import { repoIndexShared, resolveEntryTarget, searchRepoEntries, type RepoIndexEntry, type RepoIndexStatus } from "./lib/repo-index";
+import type { RepoIndexEntry, RepoIndexStatus } from "./lib/repo-index";
 import { V1_ARCHIVE, V3_IPFS, V4_BYOS, versionLabel } from "./lib/suite-compat";
 
 import { truncateAddress } from "./lib/utils";
 import {
   CONFIG_CHANGED_EVENT,
-  listRepos,
+  configForProfile,
   isSuiteDirectoryConfigured,
   loadConfig,
-  verifySuite,
-  onVerificationEvent,
-} from "./lib/chain";
+} from "./lib/profile";
+import { onVerificationEvent } from "./lib/verification-events";
 import Home from "./pages/Home";
-import SearchPage from "./pages/Search";
-import Discover from "./pages/Discover";
-import Settings from "./pages/Settings";
 import { isCosmWasmV1ArchivePath } from "./pages/Repo/useRepoViews";
 import "./lib/architecture-icons";
 
 const LazyOwner = lazy(() => import("./pages/Owner"));
+const LazySearch = lazy(() => import("./pages/Search"));
+const LazyDiscover = lazy(() => import("./pages/Discover"));
+const LazySettings = lazy(() => import("./pages/Settings"));
+const LazyWalletModal = lazy(() => import("./components/WalletModal").then(({ WalletModal }) => ({ default: WalletModal })));
 const LazyRepo = lazy(() => import("./pages/Repo/index"));
 const LazyCreateRepository = lazy(() => import("./pages/CreateRepository"));
 const LazyMonitor = lazy(() => import("./pages/Monitor"));
@@ -112,6 +111,11 @@ type CacheNotification = "refreshing" | "refreshed" | null;
 /** The search box draft is kept for the browser session only. */
 const SEARCH_DRAFT_KEY = "search_draft";
 
+// Hydrate with the build-time defaults before reading browser preferences.
+const subscribeToBrowser = () => () => {};
+const browserSnapshot = () => true;
+const buildSnapshot = () => false;
+
 /** Section icons for the categorized search history dropdown. */
 const HISTORY_SECTION_ICONS: Record<SearchHistoryCategory, typeof User> = {
   owners: User,
@@ -140,9 +144,11 @@ function RouteSpinner() {
 export default function App() {
   const nav = useNavigate();
   const location = useLocation();
+  const browserReady = useSyncExternalStore(subscribeToBrowser, browserSnapshot, buildSnapshot);
   // The draft survives navigation and reloads within the tab session, so
   // reopening the search box restores the last input instead of clearing it.
-  const [q, setQ] = useState(readSearchDraft);
+  const [draft, setQ] = useState<string>();
+  const q = draft ?? (browserReady ? readSearchDraft() : "");
   // GitHub-style search card: opened from the topbar trigger, rendered as a
   // centered modal (same overlay as the wallet dialog).
   const [searchOpen, setSearchOpen] = useState(false);
@@ -153,20 +159,19 @@ export default function App() {
   const [configRevision, setConfigRevision] = useState(0);
   const [suiteReadiness, setSuiteReadiness] = useState<SuiteReadiness>("checking");
   const [cacheNotification, setCacheNotification] = useState<CacheNotification>(null);
-  const [theme, setTheme] = useState<"light" | "dark">(() => {
-    const saved = localStorage.getItem("igit_theme");
-    if (saved === "light" || saved === "dark") return saved;
-    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  });
+  const [preferredTheme, setTheme] = useState<"light" | "dark">();
+  const theme = preferredTheme ?? (browserReady && document.documentElement.classList.contains("dark") ? "dark" : "light");
   const { address, connected, walletModalOpen, openWalletModal, closeWalletModal } = useWallet();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const historyListRef = useRef<HTMLDivElement>(null);
-  const cfg = useMemo(() => loadConfig(), [configRevision]);
+  const cfg = useMemo(() => browserReady ? loadConfig() : configForProfile(), [browserReady, configRevision]);
   const isArchiveRoute = isCosmWasmV1ArchivePath(location.pathname);
   // Monitor and MapMonitor are read-only public pages that must stay usable
   // before a SuiteDirectory is configured, like the archive routes.
   const isMonitorRoute = location.pathname === "/monitor" || location.pathname === "/mapmonitor";
   const isMapMonitorRoute = location.pathname === "/mapmonitor";
+  const isStandaloneIpfs = location.pathname === "/ipfs" && !address;
+  const needsSuiteVerification = (location.pathname !== "/" && !isStandaloneIpfs) || Boolean(address);
 
   useEffect(() => {
     const refreshConfig = () => setConfigRevision((revision) => revision + 1);
@@ -189,7 +194,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (isArchiveRoute) {
+    if (!browserReady) return;
+    if (isArchiveRoute || isMonitorRoute) {
       setSuiteReadiness("ready");
       return;
     }
@@ -197,9 +203,14 @@ export default function App() {
       setSuiteReadiness("unconfigured");
       return;
     }
+    if (!needsSuiteVerification) {
+      setSuiteReadiness("checking");
+      return;
+    }
     let cancelled = false;
     setSuiteReadiness("checking");
-    verifySuite(cfg)
+    import("./lib/transport")
+      .then(({ verifySuite }) => cancelled ? undefined : verifySuite(cfg))
       .then(() => {
         if (!cancelled) setSuiteReadiness("ready");
       })
@@ -209,40 +220,53 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [cfg, isArchiveRoute]);
+  }, [browserReady, cfg, isArchiveRoute, isMonitorRoute, needsSuiteVerification]);
 
   useEffect(() => {
+    if (!preferredTheme) return;
     document.documentElement.classList.toggle("dark", theme === "dark");
-    localStorage.setItem("igit_theme", theme);
-  }, [theme]);
+    try { localStorage.setItem("igit_theme", theme); } catch { /* The class still applies in this tab. */ }
+  }, [preferredTheme, theme]);
 
   // Persist the search draft for this tab session so reopening the search
   // box (or reloading the page) restores the last input.
   useEffect(() => {
+    if (draft === undefined) return;
     try {
-      if (q) sessionStorage.setItem(SEARCH_DRAFT_KEY, q);
+      if (draft) sessionStorage.setItem(SEARCH_DRAFT_KEY, draft);
       else sessionStorage.removeItem(SEARCH_DRAFT_KEY);
     } catch {
       // Storage unavailable: the draft only lives in state.
     }
-  }, [q]);
+  }, [draft]);
 
   useEffect(() => {
-    const indexer = repoIndexShared(cfg);
-    setIndexStatus(indexer.getStatus());
-    const unsubscribe = indexer.subscribe(setIndexStatus);
-    indexer.ensureStarted();
-    return unsubscribe;
-  }, [cfg]);
+    if (!searchOpen) return;
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+    void import("./lib/repo-index").then(({ repoIndexShared }) => {
+      if (cancelled) return;
+      const indexer = repoIndexShared(cfg);
+      unsubscribe = indexer.subscribe(setIndexStatus);
+      indexer.ensureStarted();
+    }).catch(() => {
+      if (!cancelled) setIndexStatus(null);
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [cfg, searchOpen]);
   useEffect(() => {
     if (!address) return;
     let cancelled = false;
     // Enumerate the connected wallet's repositories by contract reads so they
     // are searchable regardless of log retention.
-    listRepos(cfg, address)
-      .then((repos) => {
+    Promise.all([import("./lib/registry"), import("./lib/repo-index")])
+      .then(async ([{ listRepos }, { repoIndexShared }]) => {
         if (cancelled) return;
-        repoIndexShared(cfg).absorbOwnerRepos(repos);
+        const repos = await listRepos(cfg, address);
+        if (!cancelled) repoIndexShared(cfg).absorbOwnerRepos(repos);
       })
       .catch(() => {
         // Enumeration is best-effort; search keeps its other sources.
@@ -323,22 +347,32 @@ export default function App() {
   }, [openSearch]);
 
   useEffect(() => {
+    if (!searchOpen) return;
     const query = q.trim();
     if (query.length < 2) {
       setRepoResults([]);
       setHighlight(-1);
       return;
     }
+    let cancelled = false;
     const timer = setTimeout(() => {
-      const indexer = repoIndexShared(cfg);
-      setRepoResults(searchRepoEntries(indexer.entries, query, 7));
-      setHighlight(-1);
+      void import("./lib/repo-index").then(({ repoIndexShared, searchRepoEntries }) => {
+        if (cancelled) return;
+        setRepoResults(searchRepoEntries(repoIndexShared(cfg).entries, query, 7));
+        setHighlight(-1);
+      }).catch(() => {
+        if (!cancelled) setRepoResults([]);
+      });
     }, 250);
-    return () => clearTimeout(timer);
-  }, [q, cfg, indexStatus]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [q, cfg, indexStatus, searchOpen]);
 
   const openRepo = async (entry: RepoIndexEntry) => {
     // The index is navigation-only; the contract read is authoritative.
+    const { resolveEntryTarget } = await import("./lib/repo-index");
     const { owner, name } = await resolveEntryTarget(cfg, entry);
     setHistory(recordSearchHistory("repos", `${owner}/${name}`));
     nav(suiteRepositoryPath(owner, name, entry.suiteVersion, entry.suiteDirectory));
@@ -473,7 +507,7 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <Link to="/" className="brand" aria-label="igit dashboard">
-          <img className="brand-mark" src="/igit-image.png" alt="" width={28} height={28} />
+          <img className="brand-mark" src="/igit-mark.webp" alt="" width={28} height={28} />
           <span>igit</span>
         </Link>
 
@@ -497,7 +531,7 @@ export default function App() {
             type="button"
             className="search-trigger"
             onClick={openSearch}
-            aria-label="Search repositories, owners, or addresses"
+            aria-label={q.trim() ? `${q.trim()} — Search repositories, owners, or addresses` : undefined}
             title="Search (press /)"
           >
             <Search size={15} aria-hidden="true" />
@@ -520,6 +554,7 @@ export default function App() {
                   <Search size={16} aria-hidden="true" />
                   <input
                     ref={searchInputRef}
+                    name="global-search"
                     value={q}
                     onChange={(event) => setQ(event.target.value)}
                     onKeyDown={onSearchCardKeyDown}
@@ -722,7 +757,11 @@ export default function App() {
         </div>
       </header>
 
-      {walletModalOpen && <WalletModal onClose={closeWalletModal} />}
+      {walletModalOpen && (
+        <ErrorBoundary>
+          <Suspense fallback={null}><LazyWalletModal onClose={closeWalletModal} /></Suspense>
+        </ErrorBoundary>
+      )}
       <Toast />
 
       <div className="app-shell">
@@ -795,33 +834,29 @@ export default function App() {
           </nav>
 
           <main className={isMapMonitorRoute ? "content content-mapmonitor" : "content"}>
-            {!isArchiveRoute && !isMonitorRoute && suiteReadiness !== "ready" && (
+            {!isArchiveRoute && !isStandaloneIpfs && !isMonitorRoute && suiteReadiness !== "ready" && suiteReadiness !== "checking" && (
               <div className={`suite-alert suite-${suiteReadiness}`} role="status">
-                {suiteReadiness === "checking"
-                  ? <LoaderCircle className="suite-alert-spinner" size={17} />
-                  : <AlertTriangle size={17} />}
+                <AlertTriangle size={17} />
                 <div>
                   <strong>
-                    {suiteReadiness === "checking" && "Verifying EVM Suite"}
                     {suiteReadiness === "unconfigured" && "EVM Suite is not configured"}
                     {suiteReadiness === "error" && "EVM Suite verification failed"}
                   </strong>
                   <span>
-                    {suiteReadiness === "checking" && "Checking the Directory, modules, bindings, and code hashes."}
                     {suiteReadiness === "unconfigured" && "Wallet connection and INJ balance remain available, but repository data needs a verified SuiteDirectory."}
                     {suiteReadiness === "error" && "The saved Directory is not a valid active Suite for this network. Review the address in Settings."}
                   </span>
                 </div>
-                {suiteReadiness !== "checking" && <Link to="/settings">Configure</Link>}
+                <Link to="/settings">Configure</Link>
               </div>
             )}
             <ErrorBoundary>
               <Routes>
-                <Route path="/" element={<Home />} />
+                <Route path="/" element={<Home cfg={cfg} />} />
                 <Route path="/new" element={<Suspense fallback={<RouteSpinner />}><LazyCreateRepository /></Suspense>} />
-                <Route path="/search" element={<SearchPage />} />
-                <Route path="/discover" element={<Discover />} />
-                <Route path="/settings" element={<Settings />} />
+                <Route path="/search" element={<Suspense fallback={<RouteSpinner />}><LazySearch /></Suspense>} />
+                <Route path="/discover" element={<Suspense fallback={<RouteSpinner />}><LazyDiscover /></Suspense>} />
+                <Route path="/settings" element={<Suspense fallback={<RouteSpinner />}><LazySettings /></Suspense>} />
                 <Route path="/monitor" element={<Suspense fallback={<RouteSpinner />}><LazyMonitor /></Suspense>} />
                 <Route path="/mapmonitor" element={<Suspense fallback={<RouteSpinner />}><LazyMapMonitor /></Suspense>} />
                 <Route path="/ipfs" element={<Suspense fallback={<RouteSpinner />}><LazyIpfsExplorer /></Suspense>} />
