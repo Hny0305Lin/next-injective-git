@@ -11,6 +11,8 @@ export interface NetworkProfile {
   evmChainId: number;
   evmRpc: string;
   suiteDirectories: readonly OfficialSuite[];
+  /** Deployed directories displayed in Settings before Web repository support. */
+  previewSuiteDirectories?: readonly OfficialSuite[];
   ipfsGateway: string;
   evmExplorer: string;
 }
@@ -38,6 +40,9 @@ export const NETWORK_PROFILES: Record<NetworkProfileId, NetworkProfile> = {
     suiteDirectories: [
       { name: "Suite v4 · BYOS", address: "0xf987396475d0a4c96b722e993a95d8720a6292ad" },
       { name: "Suite v3 · IPFS", address: "0xf8844F90887731FFd607E1f59e39a3918F6eAb35" },
+    ],
+    previewSuiteDirectories: [
+      { name: "Suite v5 · CypherOS", address: "0x227B8A511660244a63a896026644397C081eD26f" },
     ],
     ipfsGateway: "https://igit-hk.haohanyh.ovh",
     evmExplorer: "https://testnet.blockscout.injective.network",

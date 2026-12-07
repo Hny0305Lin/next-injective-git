@@ -11,10 +11,14 @@ const execFileAsync = promisify(execFile);
 const profileUrl = new URL("../src/lib/profile.ts", import.meta.url);
 const checkerUrl = new URL("../scripts/release-profile-check.mjs", import.meta.url);
 
-function fixture({ defaultProfile = "injective-testnet", directories = [] } = {}) {
+function fixture({ defaultProfile = "injective-testnet", directories = [], previews = [] } = {}) {
   return `
     const NETWORK_PROFILES = {
-      "injective-testnet": { id: "injective-testnet", suiteDirectories: ${JSON.stringify(directories)} },
+      "injective-testnet": {
+        id: "injective-testnet",
+        suiteDirectories: ${JSON.stringify(directories)},
+        previewSuiteDirectories: ${JSON.stringify(previews)},
+      },
     };
     const DEFAULT_PROFILE = ${JSON.stringify(defaultProfile)};
   `;
@@ -45,6 +49,20 @@ test("release profile gate rejects a Directory before evidence approval", () => 
   assert.throws(
     () => validateReleaseProfileSource(fixture({ directories: [{ name: "Suite", address: "0x1111111111111111111111111111111111111111" }] })),
     /must contain only named, unique, approved deployment addresses/,
+  );
+});
+
+test("release profile gate keeps the CypherOS Directory in the preview list", () => {
+  const address = "0x227B8A511660244a63a896026644397C081eD26f";
+  const name = "Suite v5 · CypherOS";
+  assert.doesNotThrow(() => validateReleaseProfileSource(fixture({ previews: [{ name, address }] })));
+  assert.throws(
+    () => validateReleaseProfileSource(fixture({ directories: [{ name, address }] })),
+    /\.suiteDirectories must contain only/,
+  );
+  assert.throws(
+    () => validateReleaseProfileSource(fixture({ previews: [{ name, address: "0x1111111111111111111111111111111111111111" }] })),
+    /\.previewSuiteDirectories must contain only/,
   );
 });
 

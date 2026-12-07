@@ -2662,6 +2662,23 @@ textarea.field:focus,
   font-weight: 500;
 }
 
+.settings-suite-preview {
+  margin-top: 12px;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.settings-suite-preview > div {
+  min-width: 0;
+}
+
+.settings-suite-preview a {
+  display: block;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .settings-custom-suite {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;

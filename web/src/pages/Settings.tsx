@@ -31,6 +31,8 @@ const TESTNET_WALLETS = [
   { label: "igit-dev", inj: "inj1sh4v00qgzjy25a73mqheew8q200punaglrzec5", evm: "0x85EAC7BC081488AA77D1D82F9CB8E053DE1E4FA8" },
   { label: "dev", inj: "inj1p6dn32ss5cxnfgcw8n4mu08x9vc2tskhnj7y3j", evm: "0x0E9B38AA10A60D34A30E3CEBBE3CE62B30A5C2D7" },
   { label: "collab-bob", inj: "inj1kwq44vsld7zk2l9d8vvgn7dkjh4jgvlffhqp3d", evm: "0xB3815AB21F6F85657CAD3B1889F9B695EB2433E9" },
+  { label: "Suite v5 Deployer", inj: "inj1fg4lgnxm4phpc4hd2nedgm59h5nf9hyxkplmd0", evm: "0x4a2Bf44Cdba86e1C56Ed54F2D46E85BD2692Dc86" },
+  { label: "Suite v5 Moderator", inj: "inj1dcmcyckt2fxv3azjg0haee0urhmsszjr9j7exu", evm: "0x6e378262cb524CC8f45243eFDce5Fc1dF7080a43" },
 ];
 
 export default function Settings() {
@@ -175,6 +177,17 @@ export default function Settings() {
               />
             ) : <span className="settings-locked-note"><Lock size={13} /> Locked on this deployment</span>}
           </div>
+          {profile.previewSuiteDirectories?.map(({ name, address }) => (
+            <div key={address} className="settings-suite-row settings-suite-preview">
+              <div>
+                <strong>{name}</strong>
+                <a className="mono" href={`${profile.evmExplorer}/address/${address}`} target="_blank" rel="noreferrer" title="Open SuiteDirectory in Blockscout">
+                  {address}
+                </a>
+              </div>
+              <span className="settings-locked-note"><Lock size={13} aria-hidden="true" /> Public testnet preview</span>
+            </div>
+          ))}
           <div id="suite-directory-options" hidden={suiteEditable && !suitePanelOpen}>
             {suiteEditable && (
               <p className="muted settings-field-help">

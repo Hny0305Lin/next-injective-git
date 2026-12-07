@@ -14,6 +14,7 @@ import {
   Gauge,
   LayoutDashboard,
   LoaderCircle,
+  Lock,
   Map as MapIcon,
   Moon,
   Search,
@@ -53,6 +54,7 @@ import {
   configForProfile,
   isSuiteDirectoryConfigured,
   loadConfig,
+  networkProfile,
 } from "./lib/profile";
 import { onVerificationEvent } from "./lib/verification-events";
 import Home from "./pages/Home";
@@ -804,6 +806,12 @@ export default function App() {
               <span className="side-nav-meta-icon"><Database size={14} aria-hidden="true" /></span>
               <span><b>{versionLabel(V4_BYOS)}</b><small>Successor suite · BYOS storage buckets</small></span>
             </div>
+            {networkProfile(cfg).previewSuiteDirectories?.map(({ name, address }) => (
+              <div key={address} className="side-nav-meta">
+                <span className="side-nav-meta-icon"><Lock size={14} aria-hidden="true" /></span>
+                <span><b>{name}</b><small>Public testnet preview</small></span>
+              </div>
+            ))}
             <div className="side-nav-meta">
               <span className="side-nav-meta-icon"><IconifyIcon icon="brand:cosmwasm" width={14} height={14} aria-hidden="true" /></span>
               <span><b>{versionLabel(V1_ARCHIVE)}</b><small>Read-only repository archive</small></span>

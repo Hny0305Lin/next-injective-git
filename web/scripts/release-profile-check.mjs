@@ -6,6 +6,11 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const REQUIRED_DECLARATIONS = ["NETWORK_PROFILES", "DEFAULT_PROFILE"];
+const APPROVED_DIRECTORIES = {
+  suiteDirectories: ["0xf987396475d0a4c96b722e993a95d8720a6292ad", "0xf8844F90887731FFd607E1f59e39a3918F6eAb35"],
+  // Injective Testnet deployment block 152141584. Web Mode 1 is pending.
+  previewSuiteDirectories: ["0x227B8A511660244a63a896026644397C081eD26f"],
+};
 
 function fail(message) {
   throw new Error(message);
@@ -67,6 +72,25 @@ function parseSource(source, fileName) {
   return sourceFile;
 }
 
+function validateDirectories(expression, context, approvedAddresses) {
+  const directories = unwrapExpression(expression);
+  if (!ts.isArrayLiteralExpression(directories)) fail(`${context} must be an array literal`);
+  const approved = new Set(approvedAddresses);
+  for (const element of directories.elements) {
+    const directory = objectLiteralValue(element, context);
+    const values = new Map();
+    for (const field of directory.properties) {
+      if (!ts.isPropertyAssignment(field)) fail(`${context} entries may contain only static property assignments`);
+      const key = staticPropertyName(field.name, context);
+      if (values.has(key)) fail(`${context} entry defines ${key} more than once`);
+      values.set(key, stringLiteralValue(field.initializer, `${context}.${key}`));
+    }
+    if (values.size !== 2 || !values.get("name")?.trim() || !approved.delete(values.get("address"))) {
+      fail(`${context} must contain only named, unique, approved deployment addresses`);
+    }
+  }
+}
+
 export function validateReleaseProfileSource(source, fileName = "profile.ts") {
   const sourceFile = parseSource(source, fileName);
   const declarations = new Map(REQUIRED_DECLARATIONS.map((name) => [name, topLevelConst(sourceFile, name)]));
@@ -83,33 +107,19 @@ export function validateReleaseProfileSource(source, fileName = "profile.ts") {
     if (seen.has(profileId)) fail(`NETWORK_PROFILES contains duplicate profile ${JSON.stringify(profileId)}`);
     seen.add(profileId);
     profileIds.push(profileId);
-    const profile = objectLiteralValue(property.initializer, `NETWORK_PROFILES[${JSON.stringify(profileId)}]`);
-    const directoryFields = [];
+    const context = `NETWORK_PROFILES[${JSON.stringify(profileId)}]`;
+    const profile = objectLiteralValue(property.initializer, context);
+    const directoryFields = new Map();
     for (const field of profile.properties) {
-      if (!ts.isPropertyAssignment(field)) {
-        fail(`NETWORK_PROFILES[${JSON.stringify(profileId)}] may contain only static property assignments`);
-      }
-      if (staticPropertyName(field.name, `NETWORK_PROFILES[${JSON.stringify(profileId)}]`) === "suiteDirectories") {
-        directoryFields.push(field.initializer);
-      }
+      if (!ts.isPropertyAssignment(field)) fail(`${context} may contain only static property assignments`);
+      const key = staticPropertyName(field.name, context);
+      if (!Object.hasOwn(APPROVED_DIRECTORIES, key)) continue;
+      if (directoryFields.has(key)) fail(`${context}.${key} must be defined exactly once`);
+      directoryFields.set(key, field.initializer);
     }
-    const context = `NETWORK_PROFILES[${JSON.stringify(profileId)}].suiteDirectories`;
-    if (directoryFields.length !== 1) fail(`${context} must be defined exactly once`);
-    const directories = unwrapExpression(directoryFields[0]);
-    if (!ts.isArrayLiteralExpression(directories)) fail(`${context} must be an array literal`);
-    const approved = new Set(["0xf987396475d0a4c96b722e993a95d8720a6292ad", "0xf8844F90887731FFd607E1f59e39a3918F6eAb35"]);
-    for (const element of directories.elements) {
-      const directory = objectLiteralValue(element, context);
-      const values = new Map();
-      for (const field of directory.properties) {
-        if (!ts.isPropertyAssignment(field)) fail(`${context} entries may contain only static property assignments`);
-        const key = staticPropertyName(field.name, context);
-        if (values.has(key)) fail(`${context} entry defines ${key} more than once`);
-        values.set(key, stringLiteralValue(field.initializer, `${context}.${key}`));
-      }
-      if (values.size !== 2 || !values.get("name")?.trim() || !approved.delete(values.get("address"))) {
-        fail(`${context} must contain only named, unique, approved deployment addresses`);
-      }
+    if (!directoryFields.has("suiteDirectories")) fail(`${context}.suiteDirectories must be defined exactly once`);
+    for (const [key, initializer] of directoryFields) {
+      validateDirectories(initializer, `${context}.${key}`, profileId === "injective-testnet" ? APPROVED_DIRECTORIES[key] : []);
     }
   }
   if (!seen.has(defaultProfile)) {
