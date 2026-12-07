@@ -4,6 +4,18 @@ import App from "./App";
 import { WalletProvider } from "./lib/WalletContext";
 import "./index.css";
 
+window.addEventListener("vite:preloadError", () => {
+  // A tab can still be running a bundle whose lazy chunks disappeared after a deploy.
+  const reloadKey = "igit:preload-reload";
+  try {
+    if (sessionStorage.getItem(reloadKey) === import.meta.url) return;
+    sessionStorage.setItem(reloadKey, import.meta.url);
+  } catch {
+    return;
+  }
+  window.location.reload();
+});
+
 // no StrictMode: its double-mounted effects race lightning-fs' file locks
 // during pack indexing (AbortError: Lock broken by another request)
 const app = (
