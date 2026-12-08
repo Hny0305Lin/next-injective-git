@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { createServer } from 'node:net';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { promisify } from 'node:util';
 import { chromium } from 'playwright';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { authorize, encryptionIdentity, openResource, post } from './reader.mjs';
-import { makeSubscription, makeWorkspace, publishUpdate, fulfillSubscription } from './cli.mjs';
+import { makeSubscription, publishUpdate, fulfillSubscription } from './cli.mjs';
 import { receiptMessage } from './orders.mjs';
 import { start } from './service.mjs';
 import { decryptRecord, encryptRecord, verifyAudience } from './workspace-crypto.mjs';
@@ -15,6 +17,7 @@ import { publishSubscriptionUpdate, wrapSubscriptionReader } from './publisher.m
 import { cypherosTestnet, paymentMessage } from './cypheros.mjs';
 
 const json = (path) => JSON.parse(readFileSync(path, 'utf8'));
+const cli = (...args) => promisify(execFile)(process.execPath, [join(import.meta.dirname, 'cli.mjs'), ...args], { windowsHide: true });
 const newActor = async () => ({ wallet: privateKeyToAccount(generatePrivateKey()), identity: await encryptionIdentity() });
 async function freePort() {
   const listener = createServer();
@@ -49,7 +52,10 @@ async function mockBrowser(t, actor, keyFile, url) {
 test('private subscription renews its term and grants only current ciphertext', async (t) => {
   const tmp = mkdtempSync(join(tmpdir(), 'igit-subscription-'));
   const state = join(tmp, 'state');
-  const url = await makeSubscription(state, await freePort(), { title: 'Fictional updates', amount: '1000', durationMs: 86400000 });
+  const terms = join(tmp, 'terms.json');
+  const update = join(tmp, 'update.json');
+  writeFileSync(terms, JSON.stringify({ title: 'Fictional updates', amount: '1000', durationMs: 86400000 }));
+  const url = (await cli('init-subscription', state, String(await freePort()), terms)).stdout.trim();
   const directory = join(state, 'service');
   const config = json(join(directory, 'service.json'));
   const seller = json(join(state, 'seller.json'));
@@ -62,7 +68,8 @@ test('private subscription renews its term and grants only current ciphertext', 
   writeFileSync(keyFile, JSON.stringify(buyer.identity));
   const call = (actor, action, resource = plan.resource) =>
     authorize(profile, actor.wallet, actor.identity, resource, action);
-  const first = await publishUpdate(state, { title: 'First update', text: 'Fictional private content one' });
+  writeFileSync(update, JSON.stringify({ title: 'First update', text: 'Fictional private content one' }));
+  const first = JSON.parse((await cli('publish-update', state, update)).stdout);
   assert.equal((await call(other, 'subscription-status')).publication, null);
   assert(!JSON.stringify(await (await fetch(profile.origin + '/catalog')).json()).includes('Fictional private content'));
   await assert.rejects(openResource(profile, buyer.wallet, buyer.identity, first.resource), /Access denied/);
@@ -81,7 +88,7 @@ test('private subscription renews its term and grants only current ciphertext', 
   assert.deepEqual(await redeem(order, 'a'.repeat(64)), grant);
   assert.equal((await call(buyer, 'subscription-status')).expires, expiry);
   await assert.rejects(openResource(profile, buyer.wallet, buyer.identity, first.resource), /Access denied/);
-  await fulfillSubscription(state);
+  assert.deepEqual(JSON.parse((await cli('fulfill-subscription', state)).stdout), { granted: 1 });
   await page.locator('#read').click();
   await page.waitForFunction(() => !document.querySelector('#update').hidden);
   assert.equal(await page.locator('#update-text').textContent(), 'Fictional private content one');
@@ -132,7 +139,7 @@ test('private subscription renews its term and grants only current ciphertext', 
 test('repository team scopes private discussions, disclosure and reward records', async (t) => {
   const tmp = mkdtempSync(join(tmpdir(), 'igit-workspace-'));
   const state = join(tmp, 'state');
-  const url = await makeWorkspace(state, await freePort(), 'fictional-private');
+  const url = (await cli('init-workspace', state, String(await freePort()), 'fictional-private')).stdout.trim();
   const directory = join(state, 'service');
   const config = json(join(directory, 'service.json'));
   const { profile, catalog: { workspace: room } } = config;
@@ -156,7 +163,8 @@ test('repository team scopes private discussions, disclosure and reward records'
   };
   const list = async (actor) => (await call(actor, 'workspace-list')).records;
   const read = (actor, record) => decryptRecord(profile, room.resource, actor.wallet, actor.identity, record);
-  const team = (actor, granted) => call(owner, 'workspace-member', { subject: addr(actor), granted });
+  const team = (actor, granted) => cli('workspace-member', join(state, 'owner.json'), room.resource,
+    addr(actor), granted ? 'invite' : 'revoke');
   await call(member, 'workspace-register');
   await call(outsider, 'workspace-register');
   await assert.rejects(call(outsider, 'workspace-members'), /Access denied/);
@@ -174,21 +182,54 @@ test('repository team scopes private discussions, disclosure and reward records'
   assert.equal((await list(member)).length, 0);
   assert.equal((await read(owner, report)).text, 'Benign fictional disclosure body');
   await assert.rejects(read(member, report), /Access denied/);
-  const reply = await submit(owner, 'disclosure', 'Fictional maintainer acknowledgement', report.id);
+  const openWorkspace = async (actor, name) => {
+    const file = join(tmp, name + '.json');
+    writeFileSync(file, JSON.stringify(actor.identity));
+    const view = await mockBrowser(t, actor, file, url);
+    await view.locator('#register').click();
+    await view.locator('#compose').waitFor();
+    return view;
+  };
+  const ownerPage = await openWorkspace(owner, 'owner');
+  const memberPage = await openWorkspace(member, 'member');
+  const manageInBrowser = async (action, memberStatus) => {
+    await ownerPage.locator('#subject').fill(addr(member));
+    await ownerPage.locator('#' + action).click();
+    await ownerPage.locator('#members').getByText(addr(member) + ' · ' + memberStatus, { exact: true }).waitFor();
+  };
+  await manageInBrowser('invite', '成员');
+  await memberPage.locator('#refresh').click();
+  await memberPage.locator('#account').filter({ hasText: '团队成员' }).waitFor();
+  const submitInBrowser = async (view, actor, kind, text, parent = '', stage, value) => {
+    await view.locator('#kind').selectOption(kind);
+    await view.locator('#record-title').fill(kind + ' fixture');
+    await view.locator('#record-text').fill(text);
+    await view.locator('#parent').fill(parent);
+    if (stage) await view.locator('#reward-stage').selectOption(stage);
+    if (value) await view.locator('#reward-value').fill(value);
+    await view.locator('#submit').click();
+    const article = view.locator('#list article').filter({ hasText: text });
+    await article.waitFor();
+    const [, recordID] = (await article.locator('small').textContent()).match(/记录 ([a-f0-9]{32})/);
+    const record = (await list(actor)).find(({ id }) => id === recordID);
+    assert(record);
+    return record;
+  };
+  const issue = await submitInBrowser(memberPage, member, 'issue', 'Fictional issue discussion');
+  const pr = await submitInBrowser(ownerPage, owner, 'pull-request', 'Fictional proposed change');
+  await submitInBrowser(memberPage, member, 'pull-request', 'Fictional review', pr.id);
+  const reply = await submitInBrowser(ownerPage, owner, 'disclosure', 'Fictional maintainer acknowledgement', report.id);
   assert.equal((await read(outsider, reply)).text, 'Fictional maintainer acknowledgement');
-  await team(member, true);
-  const issue = await submit(member, 'issue', 'Fictional issue discussion');
-  const pr = await submit(owner, 'pull-request', 'Fictional proposed change');
-  await submit(member, 'pull-request', 'Fictional review', pr.id);
-  const reward = await submit(owner, 'reward', 'Fictional contribution reward', addr(member), { amount: '1000000000000000000' });
+  const reward = await submitInBrowser(ownerPage, owner, 'reward', 'Fictional contribution reward', addr(member),
+    'award', '1000000000000000000');
   assert.equal((await read(member, reward)).amount, '1000000000000000000');
-  const receiving = await submit(member, 'reward', 'Fictional receiving address', reward.id,
-    { stage: 'receiving-address', recipient: 'b'.repeat(64) });
+  const receiving = await submitInBrowser(memberPage, member, 'reward', 'Fictional receiving address', reward.id,
+    'receiving-address', 'b'.repeat(64));
   assert.equal((await read(owner, receiving)).recipient, 'b'.repeat(64));
-  const paid = await submit(owner, 'reward', 'Fictional payment notice', reward.id,
-    { stage: 'payment-reported', transaction: '0x' + 'c'.repeat(64) });
+  const paid = await submitInBrowser(ownerPage, owner, 'reward', 'Fictional payment notice', reward.id,
+    'payment-reported', '0x' + 'c'.repeat(64));
   assert.equal((await read(member, paid)).stage, 'payment-reported');
-  const confirmation = await submit(member, 'reward', 'Fictional receipt acknowledgement', reward.id, { stage: 'received' });
+  const confirmation = await submitInBrowser(memberPage, member, 'reward', 'Fictional receipt acknowledgement', reward.id, 'received');
   assert.equal((await read(owner, confirmation)).stage, 'received');
   assert.equal((await list(outsider)).length, 2);
   assert.equal((await list(member)).length, 7);
@@ -199,6 +240,8 @@ test('repository team scopes private discussions, disclosure and reward records'
   await assert.rejects(compose(member, 'issue', 'Blocked'), /Access denied/);
   const next = await submit(owner, 'issue', 'Fictional post-revocation update');
   await assert.rejects(read(member, next), /Access denied/);
+  await team(member, true);
+  await manageInBrowser('revoke', '已登记');
   const altered = { ...issue, ciphertext: (issue.ciphertext[0] === 'a' ? 'b' : 'a') + issue.ciphertext.slice(1) };
   await assert.rejects(read(owner, altered), /Invalid private record/);
   await service.close();

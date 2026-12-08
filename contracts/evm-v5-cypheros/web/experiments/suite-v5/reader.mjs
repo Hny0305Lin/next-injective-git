@@ -46,9 +46,11 @@ export async function post(origin, route, body) {
   const response = await fetch(new URL('/api/' + route, origin), {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store', redirect: 'error',
   });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
-  return result;
+  if (!response.ok) {
+    const result = await response.json().catch(() => ({}));
+    throw Object.assign(new Error(result.error ?? 'Authorization service request failed'), { status: response.status });
+  }
+  return response.json();
 }
 
 async function readObject(profile, url, expected, key, resource, kind) {

@@ -31,8 +31,8 @@ func (p Profile) repositoryChain(ctx context.Context) (*chain.PrivateSuite, erro
 }
 
 func (s Settings) transact(ctx context.Context, suite *chain.PrivateSuite, method string, args ...any) error {
-	if s.ChainID != 31337 {
-		return errors.New("Suite v5 writes require local chain 31337 / Suite v5 写入仅用于本地链 31337")
+	if !s.testnetWritesAllowed() {
+		return errors.New("Suite v5 writes require local chain 31337 or the public 1439 testnet profile / Suite v5 写入需要本地 31337 或公共 1439 测试网配置")
 	}
 	data, err := suite.Encode(method, args...)
 	if err != nil {
@@ -118,8 +118,8 @@ func (s Settings) publish(ctx context.Context, repoID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if s.ChainID != 31337 {
-		return "", errors.New("Suite v5 publication requires local chain 31337")
+	if !s.testnetWritesAllowed() {
+		return "", errors.New("Suite v5 publication requires local chain 31337 or the public 1439 testnet profile")
 	}
 	id, err := s.identity()
 	if err != nil {

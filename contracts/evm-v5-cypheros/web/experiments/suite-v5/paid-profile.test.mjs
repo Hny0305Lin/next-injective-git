@@ -15,6 +15,8 @@ import { wrapProfileOrder } from './publisher.mjs';
 import { start } from './service.mjs';
 import { cypherosTestnet, paymentMessage } from './cypheros.mjs';
 
+const cli = (...args) => promisify(execFile)(process.execPath, [join(import.meta.dirname, 'cli.mjs'), ...args], { windowsHide: true });
+
 async function freePort() {
   const listener = createServer();
   await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve));
@@ -29,13 +31,16 @@ test('locked owner route releases encrypted profile after wallet-bound payment',
   const directory = join(state, 'service');
   const content = { displayName: 'Fictional private name', bio: 'Private fictional profile text',
     repositories: ['Fictional private repository'], badges: ['Fictional private badge'] };
-  const url = await makeProfile(state, await freePort(), content);
+  const input = join(tmp, 'profile.json');
+  writeFileSync(input, JSON.stringify(content));
+  const url = (await cli('init-profile', state, String(await freePort()), input)).stdout.trim();
   const config = JSON.parse(readFileSync(join(directory, 'service.json'), 'utf8'));
   const seller = JSON.parse(readFileSync(join(state, 'seller.json'), 'utf8'));
   const { profile, offer } = config;
   let service = await start(directory, config);
   const buyer = privateKeyToAccount(generatePrivateKey());
-  const other = privateKeyToAccount(generatePrivateKey());
+  const otherKey = generatePrivateKey();
+  const other = privateKeyToAccount(otherKey);
   const identity = await encryptionIdentity();
   const wrongKey = await encryptionIdentity();
   const keyFile = join(tmp, 'reader.json');
@@ -110,10 +115,13 @@ test('locked owner route releases encrypted profile after wallet-bound payment',
   const { payload } = await openResource(profile, buyer, identity, offer.resource);
   assert.deepEqual(JSON.parse(new TextDecoder().decode(payload)), content);
   const orderFile = join(tmp, 'order.json');
-  const otherOrder = await authorize(profile, other, wrongKey, offer.resource, 'order');
-  writeFileSync(orderFile, JSON.stringify(otherOrder));
-  await promisify(execFile)(process.execPath, [join(import.meta.dirname, 'cli.mjs'), 'simulate', state, orderFile], { windowsHide: true });
-  assert.deepEqual(JSON.parse(new TextDecoder().decode((await openResource(profile, other, wrongKey, offer.resource)).payload)), content);
+  const fixture = join(tmp, 'cli-buyer.json');
+  writeFileSync(fixture, JSON.stringify({ profile, identity: { ...wrongKey, walletKey: otherKey, address: other.address } }));
+  await cli('order', fixture, offer.resource, orderFile);
+  await cli('simulate', state, orderFile);
+  const output = join(tmp, 'cli-output.json');
+  await cli('read', fixture, offer.resource, output);
+  assert.deepEqual(JSON.parse(readFileSync(output, 'utf8')), content);
 });
 
 test('paid owner profile accepts only its finalized-payment attestation and signed envelope', async (t) => {

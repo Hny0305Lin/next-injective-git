@@ -14,8 +14,8 @@ import (
 
 func Command(ctx context.Context, args []string, out io.Writer) error {
 	usage := func() error {
-		return i18n.Errorf("usage: igit v5 key | register | serve [bundle] | create <name> <branch> | publish <repo-id> | invite/revoke <repo-id> <wallet>",
-			"用法：igit v5 key | register | serve [前端包] | create <名称> <分支> | publish <仓库 ID> | invite/revoke <仓库 ID> <钱包>")
+		return i18n.Errorf("usage: igit v5 key | register | serve [bundle] | web | create <name> <branch> | publish <repo-id> | invite/revoke <repo-id> <wallet>",
+			"用法：igit v5 key | register | serve [前端包] | web | create <名称> <分支> | publish <仓库 ID> | invite/revoke <仓库 ID> <钱包>")
 	}
 	if len(args) == 0 {
 		return usage()
@@ -52,6 +52,11 @@ func Command(ctx context.Context, args []string, out io.Writer) error {
 			}
 		}
 		return s.Serve(ctx, bundle)
+	case "web":
+		if len(args) != 1 || s.WebOrigin == "" {
+			return usage()
+		}
+		return writeWebPage(out, s.Profile)
 	case "create":
 		if len(args) != 3 {
 			return usage()

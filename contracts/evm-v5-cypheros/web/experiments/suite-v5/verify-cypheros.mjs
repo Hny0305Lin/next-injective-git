@@ -52,7 +52,8 @@ export async function attestPayment(seller, order, transaction, position,
   if (scalar <= 0n || scalar >= r || privateTransferAddress(scalar) !== order.recipient) {
     throw new Error('Wrong CypherOS recipient key');
   }
-  if (!/^0x[0-9a-f]{64}$/.test(transaction) || !Number.isSafeInteger(position) || position < 0) {
+  if (!/^0x[0-9a-f]{64}$/.test(transaction) ||
+      (position !== undefined && (!Number.isSafeInteger(position) || position < 0))) {
     throw new Error('Invalid CypherOS transaction or output index');
   }
   const [chainId, txReceipt, finalized] = await Promise.all([
@@ -73,9 +74,7 @@ export async function attestPayment(seller, order, transaction, position,
       matches.push({ log, args });
     } catch {} // The pool may emit other events in the same transaction.
   }
-  if (matches.length !== 1 || position >= matches[0].args.outputs.length) {
-    throw new Error('Expected one CypherOS transfer event containing the selected output');
-  }
+  if (matches.length !== 1) throw new Error('Expected one CypherOS transfer event');
   if (payment.currency !== undefined) {
     const asset = paymentAsset(payment);
     const [poolDecimals, assetDecimals] = await Promise.all([asset.pool, asset.asset].map(address => client.readContract({
@@ -86,13 +85,29 @@ export async function attestPayment(seller, order, transaction, position,
     }
   }
   const [{ log, args }] = matches;
-  const commitment = verifyOutput(args, position, scalar, BigInt(order.amount));
+  if (args.outputs.length > 10) throw new Error('Unexpected number of CypherOS outputs');
+  const candidates = position === undefined
+    ? Array.from({ length: args.outputs.length }, (_, index) => index)
+    : [position];
+  const verifiedOutputs = [];
+  for (const outputIndex of candidates) {
+    if (outputIndex >= args.outputs.length) continue;
+    try {
+      verifiedOutputs.push({ outputIndex, commitment: verifyOutput(args, outputIndex, scalar, BigInt(order.amount)) });
+    } catch (error) {
+      if (position !== undefined) throw error;
+    }
+  }
+  if (verifiedOutputs.length !== 1) {
+    throw new Error('CypherOS transaction must contain exactly one output matching this order');
+  }
+  const [{ outputIndex, commitment }] = verifiedOutputs;
   const receipt = {
     orderId: order.id, reference: order.reference, buyer: order.buyer, resource: order.resource, digest: order.digest,
     recipient: order.recipient, network: order.network, pool: order.pool, asset: order.asset, amount: order.amount,
     ...denomination(payment),
     commitment, transaction, block: String(txReceipt.blockNumber), blockHash: txReceipt.blockHash,
-    logIndex: String(log.logIndex), outputIndex: String(position),
+    logIndex: String(log.logIndex), outputIndex: String(outputIndex),
   };
   validateAttestation(receipt);
   const signature = await issuer.signMessage({ message: paymentMessage(profile, receipt) });

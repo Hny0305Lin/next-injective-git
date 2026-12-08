@@ -6,10 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { chromium } from 'playwright';
 import { privateKeyToAccount } from 'viem/accounts';
-import { makeDemo } from './cli.mjs';
 import { receiptMessage } from './orders.mjs';
 import { authorize, decode, hash, openResource, post, readMessage } from './reader.mjs';
 import { start } from './service.mjs';
@@ -30,7 +29,7 @@ async function freePort() {
 test('isolated Suite v5 acceptance', async (t) => {
   const tmp = mkdtempSync(join(tmpdir(), 'igit-v5-test-'));
   const directory = join(tmp, 'state');
-  await makeDemo(directory, await freePort());
+  await cli('init', directory, String(await freePort()));
   const actor = (name) => json(join(directory, name + '.json')).identity;
   const serviceDirectory = join(directory, 'service');
   const config = json(join(serviceDirectory, 'service.json'));
@@ -143,8 +142,18 @@ test('isolated Suite v5 acceptance', async (t) => {
 
   await t.test('verified simulated receipt issues one durable fixed-release grant', async () => {
     await assert.rejects(access(other, ids.release), /Access denied/);
+    await browserRead('other', ids.release, 'Access denied');
+    await page.getByRole('button', { name: '创建模拟订单' }).click();
+    const browserOrderDownload = page.waitForEvent('download');
+    await page.getByRole('link', { name: '下载', exact: true }).click();
+    const browserOrder = json(await (await browserOrderDownload).path());
     await cli('order', join(directory, 'other.json'), ids.release, join(tmp, 'order.json'));
-    const order = json(join(tmp, 'order.json'));
+    const cliOrder = json(join(tmp, 'order.json'));
+    assert.notEqual(browserOrder.id, cliOrder.id);
+    assert.equal(browserOrder.buyer, cliOrder.buyer);
+    assert.equal(browserOrder.digest, cliOrder.digest);
+    assert.equal(browserOrder.resource, cliOrder.resource);
+    const order = browserOrder;
     const first = receiptFor(order, commitment());
     for (const [field, wrong] of Object.entries({ buyer: invited.address, recipient: 'wrong', asset: 'wrong', amount: '1',
       digest: 'wrong', reference: 'wrong', network: '1', pool: 'wrong' })) {
@@ -160,8 +169,14 @@ test('isolated Suite v5 acceptance', async (t) => {
     await assert.rejects(redeem(receiptFor(order, commitment())), /already used/);
     await assert.rejects(access(invited, ids.release), /Access denied/);
     await browserRead('other', ids.release, '源码快照已验证');
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByRole('link', { name: '下载', exact: true }).click();
+    const browserTar = readFileSync(await (await downloadPromise).path());
     await cliRead('other', ids.release, 'source.tar');
     const tar = readFileSync(join(tmp, 'source.tar'));
+    const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
+    assert.deepEqual(browserTar, tar);
+    t.diagnostic('Fixed Release Web and CLI SHA-256 ' + digest(tar));
     assert.match(tar.toString(), /Invitation version one/);
     assert.doesNotMatch(tar.toString(), /Rotated version two|Fictional Aurora Author|aurora@example\.invalid|pax_global_header|\.git\//);
     await server.close();

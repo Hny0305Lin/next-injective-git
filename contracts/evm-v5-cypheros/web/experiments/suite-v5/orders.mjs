@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { recoverMessageAddress } from 'viem';
 import { randomUUID } from 'node:crypto';
 import { denomination, matchesPayment, paymentMessage, validatePaymentConfig, validateAttestation } from './cypheros.mjs';
-import { profileEnvelopeMessage } from './paid-profile.mjs';
+import { profileEnvelopeMessage, releaseEnvelopeMessage } from './paid-profile.mjs';
 
 const receiptFields = ['orderId', 'buyer', 'recipient', 'asset', 'amount', 'digest', 'network', 'pool',
   'reference', 'commitment'];
@@ -10,12 +10,13 @@ export const receiptMessage = (receipt) =>
   JSON.stringify(['igit-v5-simulated-payment', ...receiptFields.map((field) => receipt[field])]);
 
 export class Orders {
-  constructor(path, profile, offer, verifier, payment, paidProfile = false, subscription, sponsorship) {
+  constructor(path, profile, offer, verifier, payment, paidProfile = false, subscription, sponsorship, paidRelease = false) {
     this.profile = profile;
     this.offer = offer;
     this.verifier = verifier;
     this.payment = payment && validatePaymentConfig(payment, offer);
     this.paidProfile = paidProfile;
+    this.paidRelease = paidRelease;
     this.subscription = subscription;
     this.sponsorship = sponsorship;
     this.db = new DatabaseSync(path);
@@ -64,16 +65,21 @@ export class Orders {
     if (resource !== this.offer?.resource) throw new Error('Unknown offer');
     return this.transaction(() => {
       const details = this.payment ? denomination(this.payment) : {};
-      if (!this.paidProfile && !this.subscription) return { ...this.insert(this.orderFields(buyer, resource)), ...details };
+      if (!this.paidProfile && !this.paidRelease && !this.subscription) {
+        return { ...this.insert(this.orderFields(buyer, resource)), ...details };
+      }
       const existing = this.db.prepare([
-        'SELECT orders.*, profile_order_keys.proof FROM orders JOIN profile_order_keys ON orderId = orders.id',
+        'SELECT orders.*, profile_order_keys.proof, redemptions.grantId',
+        'FROM orders JOIN profile_order_keys ON profile_order_keys.orderId = orders.id',
+        'LEFT JOIN redemptions ON redemptions.orderId = orders.id',
         'WHERE buyer = ? AND resource = ? AND digest = ? AND publicKey = ?',
         this.subscription ? 'AND orders.id NOT IN (SELECT orderId FROM redemptions)' : '',
         'LIMIT 1',
       ].join(' ')).get(buyer, resource, this.offer.digest, reader.publicKey);
       if (existing) {
-        const { proof, ...order } = existing;
-        return { ...order, ...details, publicKey: reader.publicKey, proof: JSON.parse(proof) };
+        const { proof, grantId, ...order } = existing;
+        return { ...order, ...details, publicKey: reader.publicKey, proof: JSON.parse(proof),
+          ...(this.paidRelease && grantId ? { grantId } : {}) };
       }
       const order = this.insert(this.orderFields(buyer, resource));
       this.db.prepare('INSERT INTO profile_order_keys (orderId, publicKey, proof) VALUES (?, ?, ?)')
@@ -129,18 +135,40 @@ export class Orders {
   }
 
   async verifyProfileEnvelope(order, fulfillment) {
-    if (!this.paidProfile) return;
+    if (!this.paidProfile && !this.paidRelease) return;
     const reader = this.db.prepare('SELECT publicKey FROM profile_order_keys WHERE orderId = ?').get(order.id);
     const { envelope, signature } = fulfillment ?? {};
     if (!reader || order.resource !== this.offer.resource || order.digest !== this.offer.digest ||
         typeof envelope !== 'string' || !/^[A-Za-z0-9_-]{512}$/.test(envelope) ||
         typeof signature !== 'string' ||
         (await recoverMessageAddress({
-          message: profileEnvelopeMessage(this.profile, order, reader.publicKey, envelope), signature,
+          message: this.paidRelease
+            ? releaseEnvelopeMessage(this.profile, order, reader.publicKey, envelope)
+            : profileEnvelopeMessage(this.profile, order, reader.publicKey, envelope), signature,
         })).toLowerCase() !== this.profile.publisher) {
       throw new Error('Missing or invalid paid profile key envelope');
     }
     return envelope;
+  }
+
+  settlementOrder(orderId) {
+    if (!this.paidRelease) throw new Error('Fixed Release payments are disabled');
+    const order = this.db.prepare([
+      'SELECT orders.*, profile_order_keys.publicKey, profile_order_keys.proof',
+      'FROM orders JOIN profile_order_keys ON orders.id = profile_order_keys.orderId',
+      'WHERE orders.id = ?',
+    ].join(' ')).get(orderId);
+    if (!order || order.resource !== this.offer.resource || order.digest !== this.offer.digest) {
+      throw new Error('Unknown fixed Release order');
+    }
+    return { ...order, proof: JSON.parse(order.proof) };
+  }
+
+  settledGrant(orderId, transaction) {
+    const settled = this.db.prepare('SELECT grantId, evidence FROM redemptions WHERE orderId = ?').get(orderId);
+    if (!settled) return;
+    if (JSON.parse(settled.evidence).receipt.transaction !== transaction) throw new Error('Order already settled');
+    return { grantId: settled.grantId };
   }
 
   settle(order, commitment, evidence, beforeIssue, envelope) {

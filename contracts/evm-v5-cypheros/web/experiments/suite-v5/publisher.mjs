@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { privateKeyToAccount } from 'viem/accounts';
 import { verifyMessage } from 'viem';
 import { contextFor, decode, describe, encode, hash, keyAlgorithm, maxBytes, publisherMessage, readMessage } from './reader.mjs';
-import { profileContent, profileEnvelopeMessage, profileKind } from './paid-profile.mjs';
+import { profileContent, profileEnvelopeMessage, profileKind, releaseEnvelopeMessage } from './paid-profile.mjs';
 import { subscriptionKind, updateContent, updateMessage, subscriptionEnvelopeMessage } from './subscription.mjs';
 
 const git = (cwd, args, input) => execFileSync('git', ['-C', cwd, ...args], { input, maxBuffer: maxBytes, windowsHide: true });
@@ -20,7 +20,7 @@ async function seal(profile, resource, publicKey, contentKey) {
     { name: 'RSA-OAEP', label: contextFor(profile, resource, 'key') }, key, contentKey));
 }
 
-async function publish(directory, profile, publisher, payload, metadata, audience, raw = randomBytes(32)) {
+async function publish(directory, profile, publisher, payload, metadata, audience, raw = randomBytes(32), storage) {
   if (payload.byteLength > maxBytes - 28) throw new Error('Fixture exceeds the prototype limit');
   const resource = randomID();
   const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt']);
@@ -32,6 +32,10 @@ async function publish(directory, profile, publisher, payload, metadata, audienc
     const object = Buffer.concat([iv, Buffer.from(cipher)]);
     const commitment = await describe(object);
     const id = randomID();
+    if (storage) {
+      await storage.put(id, object, commitment);
+      return { id, ...commitment };
+    }
     const path = join(directory, 'objects', id);
     writeFileSync(path, object, { flag: 'wx' });
     const readback = await describe(readFileSync(path));
@@ -57,6 +61,18 @@ export async function publishProfile(directory, profile, publisher, input) {
   const contentKey = encode(raw);
   const record = await publish(directory, profile, publisher, bytes(profileContent(input)), { kind: profileKind }, {}, raw);
   return { record, contentKey };
+}
+
+export async function publishFixedRelease(directory, profile, publisher, payload, storage) {
+  mkdirSync(storage ? directory : join(directory, 'objects'), { recursive: true });
+  const raw = randomBytes(32);
+  const contentKey = encode(raw);
+  try {
+    const record = await publish(directory, profile, publisher, payload, { kind: 'source-tar' }, {}, raw, storage);
+    return { record, contentKey };
+  } finally {
+    raw.fill(0);
+  }
 }
 
 export async function publishSubscriptionUpdate(directory, profile, publisher, plan, previous, input) {
@@ -107,6 +123,32 @@ export async function wrapProfileOrder(seller, order) {
     if (key.length !== 32) throw new Error('Invalid profile content key');
     const envelope = await seal(profile, order.resource, order.publicKey, key);
     const signature = await publisher.signMessage({ message: profileEnvelopeMessage(profile, order, order.publicKey, envelope) });
+    return { envelope, signature };
+  } finally {
+    key.fill(0);
+  }
+}
+
+export async function wrapReleaseOrder(seller, order) {
+  const { profile, offer, publisherKey } = seller;
+  const publisher = privateKeyToAccount(publisherKey);
+  if (publisher.address.toLowerCase() !== profile.publisher || order.resource !== offer.resource ||
+      order.digest !== offer.digest || !/^[A-Za-z0-9_-]{1,700}$/.test(order.publicKey ?? '')) {
+    throw new Error('Order does not match the fixed Release or encryption key');
+  }
+  const { nonce, expires, signature: proofSignature } = order.proof ?? {};
+  if (!/^[0-9a-f]{64}$/.test(nonce ?? '') || !Number.isSafeInteger(expires) ||
+      !(await verifyMessage({ address: order.buyer, signature: proofSignature, message: readMessage({
+        nonce, expires, profile, wallet: order.buyer, resource: order.resource,
+        keyHash: await hash(decode(order.publicKey)), action: 'order',
+      }) }))) throw new Error('Invalid buyer fixed Release order signature');
+  const key = decode(seller.contentKey);
+  try {
+    if (key.length !== 32) throw new Error('Invalid fixed Release content key');
+    const envelope = await seal(profile, order.resource, order.publicKey, key);
+    const signature = await publisher.signMessage({
+      message: releaseEnvelopeMessage(profile, order, order.publicKey, envelope),
+    });
     return { envelope, signature };
   } finally {
     key.fill(0);

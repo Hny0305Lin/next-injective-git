@@ -109,6 +109,14 @@ Web 打开 `http://127.0.0.1:47389/?directory=<directory>&repository=<repository
 
 发布为每个版本生成独立内容密钥，先加密、写入并回读 Git pack 和私有清单，再保存密钥信封，最后提交链上 CAS。授权服务根据链上当前清单摘要和 revision 发放凭证。撤权阻止新凭证，已签发的链接最多还可用 30 秒，已有的文件和此前解出的内容密钥可保留。已上传但未提交的对象保持为孤立密文。现阶段原生 Git 和 Web 支持单个默认分支、SHA-1 完整历史及 Git pack 大小上限。浏览器可浏览当前提交的文件。
 
+### Injective EVM 公共测试网
+
+作者、读者、托管页面和授权服务使用独立的 Suite v5 配置。各入口使用同一个链 ID `1439` 和已部署的 Directory。保留各角色自己的 `IGIT_HOME`。公共配置中的 `rpc`、`origin`、`webOrigin` 和 `objectOrigin` 采用 HTTPS Origin，分别对应测试网 RPC、授权服务、静态前端与私有对象存储。静态前端与授权服务使用不同的 Origin。
+
+在服务配置中增加 `listen`，例如 `127.0.0.1:47389`，以及带单独只读凭证引用的 `storage`。运行 `igit v5 serve`，由 HTTPS 代理将请求转发到该监听端口，并保留 `origin` 对应的 HTTP Host。服务的 `IGIT_HOME` 保存签名公钥、授权及发布状态。作者使用同一桶和对象前缀，以及自己的写入凭证。R2 或 S3 的 GET CORS 应包含配置中的 `webOrigin`。
+
+从仅含公共字段的配置运行 `igit v5 web`，将标准输出以 UTF-8 保存为 `index.html`。用上面的 esbuild 命令将浏览器 bundle 输出到同一目录，文件名为 `mode1.mjs`。把这两个文件部署到 `webOrigin`。仓库入口为 `/?repository=<repository-id>`，Web 会独立核对链上 RepositoryCore。作者与读者沿用上面的 key、register、publish、invite、revoke 和 Git 命令。
+
 ### S3/R2 接口
 
 将作者与服务的 `objectDir` 换成 v4 `storageconfig.Profile` 同结构的 `storage`。使用 `aws-s3` 或 `cloudflare-r2`、与 v4 分开的 `.../suite-v5` 前缀以及显式的环境凭证引用。配置 `objectOrigin` 为该 profile 生成的 HTTPS endpoint，读者也使用该来源。密文使用随机 nonce，存储路径取密文摘要。作者的凭证需要同前缀的写入和写后回读权限。签发端使用单独的同前缀 GET 凭证，并仅按对象签发 30 秒的 GET。浏览器的真实桶联调还需验证 CORS。

@@ -102,14 +102,31 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	varyingOrigin := r.Header.Get("Origin")
-	if "http://"+r.Host != s.settings.Origin || (varyingOrigin != "" && varyingOrigin != s.settings.Origin) {
+	origin := r.Header.Get("Origin")
+	scheme, _, _ := strings.Cut(s.settings.Origin, "://")
+	allowedOrigin := s.settings.Origin
+	if s.settings.WebOrigin != "" {
+		allowedOrigin = s.settings.WebOrigin
+		w.Header().Add("Vary", "Origin")
+	}
+	if scheme+"://"+r.Host != s.settings.Origin || (origin != "" && origin != allowedOrigin) {
 		respond(w, nil, errDenied)
 		return
 	}
+	u := r.URL.Path
+	api := u == "/api/challenge" || u == "/api/access" || u == "/api/manage"
+	if s.settings.WebOrigin != "" && origin == allowedOrigin {
+		w.Header().Set("Access-Control-Allow-Origin", allowedOrigin)
+		if r.Method == http.MethodOptions && api && r.Header.Get("Access-Control-Request-Method") == http.MethodPost {
+			w.Header().Add("Vary", "Access-Control-Request-Method")
+			w.Header().Set("Access-Control-Allow-Methods", http.MethodPost)
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	u := r.URL.Path
 	if r.Method == http.MethodGet {
 		switch {
 		case u == "/":
@@ -148,8 +165,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" ||
-		(u != "/api/challenge" && u != "/api/access" && u != "/api/manage") {
+	if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" || !api {
 		http.NotFound(w, r)
 		return
 	}
@@ -453,6 +469,14 @@ func (s *service) serveObject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s Settings) Serve(ctx context.Context, bundle []byte) error {
+	origin, _ := url.Parse(s.Origin)
+	addr := origin.Host
+	if s.WebOrigin != "" {
+		if s.Storage == nil || !loopback("http://"+s.Listen) || bundle != nil {
+			return errors.New("public Suite v5 service requires private cloud storage, a loopback listen address and a separately hosted Web page / 公网 Suite v5 服务需要私有云存储、回环监听地址和独立托管的网页")
+		}
+		addr = s.Listen
+	}
 	if _, err := s.repositoryChain(ctx); err != nil {
 		return err
 	}
@@ -460,9 +484,20 @@ func (s Settings) Serve(ctx context.Context, bundle []byte) error {
 	if err != nil {
 		return err
 	}
-	origin, _ := url.Parse(s.Origin)
-	server := &http.Server{Addr: origin.Host, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 35 * time.Second, WriteTimeout: 45 * time.Second}
+	server := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 35 * time.Second,
+		WriteTimeout: 45 * time.Second, IdleTimeout: time.Minute}
 	return server.ListenAndServe()
+}
+
+func writeWebPage(w io.Writer, p Profile) error {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	page := strings.Replace(webPage, `<script type="module" src="/mode1.mjs">`,
+		`<script type="application/json" id="suite-v5-profile">`+string(raw)+`</script><script type="module" src="./mode1.mjs">`, 1)
+	_, err = io.WriteString(w, page)
+	return err
 }
 
 const webPage = `<!doctype html>

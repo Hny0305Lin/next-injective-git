@@ -24,3 +24,11 @@ export function profileContent(value) {
 export const profileEnvelopeMessage = (profile, order, publicKey, envelope) =>
   JSON.stringify(['igit-v5-owner-profile-envelope', 1, profile.origin, profile.chainId, profile.directory,
     order.id, order.buyer, order.resource, order.digest, publicKey, envelope]);
+
+export const releaseEnvelopeMessage = (profile, order, publicKey, envelope) =>
+  JSON.stringify(['igit-v5-fixed-release-envelope', 1, profile.origin, profile.chainId, profile.directory,
+    order.id, order.buyer, order.resource, order.digest, publicKey, envelope]);
+
+export const settlementMessage = (profile, order, transaction) =>
+  JSON.stringify(['igit-v5-cypheros-settlement-request', profile.origin, profile.chainId, profile.directory,
+    order.id, order.buyer, order.resource, order.digest, transaction]);

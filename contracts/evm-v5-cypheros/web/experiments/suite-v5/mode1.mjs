@@ -26,8 +26,12 @@ function loopback(location) {
   return url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port && url.origin === location;
 }
 
-async function getJSON(path) {
-  const response = await fetch(path, { cache: 'no-store', redirect: 'error', mode: 'same-origin' });
+function httpsOrigin(value) {
+  return typeof value === 'string' && value.startsWith('https://') && new URL(value).origin === value;
+}
+
+async function getJSON(url) {
+  const response = await fetch(url, { cache: 'no-store', redirect: 'error', credentials: 'omit' });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error);
   return result;
@@ -81,7 +85,7 @@ async function readRepository(core, id) {
 }
 
 async function verifiedPublication(profile, repoID, current) {
-  const entry = await getJSON('/publication/' + repoID);
+  const entry = await getJSON(new URL('/publication/' + repoID, profile.origin));
   if (!hex.test(entry.resource) || entry.manifest.size !== current.size || entry.manifest.sha256 !== current.sha256 ||
       !(await verifyMessage({ address: current.owner, signature: entry.signature,
         message: publisherMessage(profile, entry.resource, entry.manifest) }))) {
@@ -163,12 +167,17 @@ async function register(profile, wallet) {
 }
 
 async function init() {
-  const profile = await getJSON('/profile');
+  const pinned = document.querySelector('#suite-v5-profile');
+  const profile = pinned ? JSON.parse(pinned.textContent) : await getJSON('/profile');
   const query = new URLSearchParams(location.search);
-  if (profile.version !== 5 || profile.origin !== location.origin || !loopback(profile.origin) || !loopback(profile.rpc) ||
-      !addresses.test(profile.directory) || !Number.isSafeInteger(profile.chainId) ||
-      (profile.objectOrigin && (new URL(profile.objectOrigin).origin !== profile.objectOrigin ||
-        !profile.objectOrigin.startsWith('https://'))) || (query.has('directory') && query.get('directory') !== profile.directory)) {
+  const validOrigins = pinned
+    ? profile.chainId === 1439 && profile.webOrigin === location.origin && httpsOrigin(profile.webOrigin) &&
+      profile.origin !== profile.webOrigin && httpsOrigin(profile.origin) && httpsOrigin(profile.rpc) && httpsOrigin(profile.objectOrigin)
+    : !profile.webOrigin && profile.origin === location.origin && loopback(profile.origin) && loopback(profile.rpc);
+  if (profile.version !== 5 || !validOrigins || !addresses.test(profile.directory) ||
+      !Number.isSafeInteger(profile.chainId) || profile.chainId <= 0 ||
+      (profile.objectOrigin && !httpsOrigin(profile.objectOrigin)) ||
+      (query.has('directory') && query.get('directory') !== profile.directory)) {
     throw new Error('Suite v5 独立配置无效');
   }
   document.querySelector('#directory').textContent = 'Directory ' + profile.directory;

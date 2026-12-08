@@ -11,7 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
-import { createPublicClient, createTestClient, createWalletClient, http, parseEther, toHex } from 'viem';
+import { createPublicClient, createTestClient, createWalletClient, http, keccak256, parseEther, toHex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { authorize, openResource } from './reader.mjs';
 
@@ -94,6 +94,8 @@ test('mode 1 on Anvil through native Git helper and Web', { timeout: 240_000, sk
   };
   const directory = await deploy();
   const otherDirectory = await deploy();
+  const coreAddress = await client.readContract({ address: directory, abi: artifact.abi, functionName: 'core' });
+  const coreAbi = output.contracts['SuiteDirectory.sol'].RepositoryCore.abi;
   const profile = { version: 5, chainId: 31337, rpc, origin, directory };
   const configFile = home => join(home, 'suite-v5.json');
   const setConfig = (home, keys) => writeFile(configFile(home), JSON.stringify({ ...profile, ...keys }));
@@ -125,9 +127,11 @@ test('mode 1 on Anvil through native Git helper and Web', { timeout: 240_000, sk
     { env: commandEnv(home), cwd: source, windowsHide: true })).stdout.trim();
   const git = async (cwd, home, ...args) => (await run('git', args,
     { env: { ...commandEnv(home), GIT_TERMINAL_PROMPT: '0' }, cwd, windowsHide: true })).stdout.trim();
-  const bundle = join(tmp, 'mode1.mjs');
-  await build({ entryPoints: [join(import.meta.dirname, 'mode1.mjs')], bundle: true,
-    platform: 'browser', format: 'esm', outfile: bundle, logLevel: 'silent' });
+  const bundle = process.env.IGIT_V5_BROWSER_BUNDLE || join(tmp, 'mode1.mjs');
+  if (!process.env.IGIT_V5_BROWSER_BUNDLE) {
+    await build({ entryPoints: [join(import.meta.dirname, 'mode1.mjs')], bundle: true,
+      platform: 'browser', format: 'esm', outfile: bundle, logLevel: 'silent' });
+  }
   const launch = async () => {
     const child = spawn(executable('igit'), ['v5', 'serve', bundle],
       { env: { ...process.env, IGIT_HOME: serverHome }, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
@@ -199,6 +203,17 @@ test('mode 1 on Anvil through native Git helper and Web', { timeout: 240_000, sk
 
   const publication = async () => (await fetch(origin + '/publication/' + repo)).json();
   const old = await publication();
+  const chainRef = () => client.readContract({ address: coreAddress, abi: coreAbi, functionName: 'refs',
+    args: [repo, keccak256(toHex('refs/heads/main'))] });
+  const assertRef = async (commit, publication, revision) => {
+    const [tip, digest, size, currentRevision] = await chainRef();
+    assert.equal(tip, '0x' + commit);
+    assert.equal(digest, '0x' + publication.manifest.sha256);
+    assert.equal(size, BigInt(publication.manifest.size));
+    assert.equal(currentRevision, revision);
+    t.diagnostic('Anvil ref revision ' + revision + ' · Git ' + commit + ' · manifest ' + digest);
+  };
+  await assertRef(first, old, 1n);
   const readerAccess = entry => authorize(profile, reader, readerIdentity, entry.resource, 'read');
   const access = await readerAccess(old);
   const payloadPath = join(objects, new URL(access.payloadUrl).pathname.split('/').at(-1));
@@ -266,6 +281,7 @@ test('mode 1 on Anvil through native Git helper and Web', { timeout: 240_000, sk
     await assert.rejects(cli(authorHome, 'publish', repo), /publish protected file/);
     assert.equal((await readdir(objects)).length, objectsBefore + 2);
     assert.equal((await publication()).manifest.sha256, old.manifest.sha256);
+    await assertRef(first, old, 1n);
   } finally {
     await rm(state, { recursive: true });
     await rename(savedState, state);
@@ -280,6 +296,7 @@ test('mode 1 on Anvil through native Git helper and Web', { timeout: 240_000, sk
   await page.getByRole('button', { name: 'README.md' }).click();
   await page.locator('#content').filter({ hasText: /private content: second/ }).waitFor();
   const beforeRevoke = await publication();
+  await assertRef(second, beforeRevoke, 2n);
   const beforeAccess = await readerAccess(beforeRevoke);
   await cli(authorHome, 'revoke', repo, reader.address);
   await assert.rejects(readerAccess(beforeRevoke), /access denied/i);
@@ -290,6 +307,7 @@ test('mode 1 on Anvil through native Git helper and Web', { timeout: 240_000, sk
   assert.equal(await git(clone, readerHome, 'rev-parse', 'origin/main'), second);
   assert.match(await readFile(join(clone, 'README.md'), 'utf8'), /private content: first/);
   const rotated = await publication();
+  await assertRef(third, rotated, 3n);
   await assert.rejects(readerAccess(rotated), /access denied/i);
 
   // Confirm the captured key for the prior revision cannot open the new ciphertext.

@@ -1,21 +1,23 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { promisify } from 'node:util';
 import { Base8, mulPointEscalar, r } from '@zk-kit/baby-jubjub';
 import { poseidon4 } from 'poseidon-lite/poseidon4';
 import { chromium } from 'playwright';
 import { decodeEventLog, encodeAbiParameters, encodeEventTopics, hexToString, parseAbiItem } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { makeSponsorship } from './cli.mjs';
 import { cypherosAssets, parsePaymentAmount, paymentMessage, validatePaymentConfig } from './cypheros.mjs';
 import { authorize, encryptionIdentity, post } from './reader.mjs';
 import { start } from './service.mjs';
 import { attestPayment } from './verify-cypheros.mjs';
 
 const readJSON = path => JSON.parse(readFileSync(path, 'utf8'));
+const cli = (...args) => promisify(execFile)(process.execPath, [join(import.meta.dirname, 'cli.mjs'), ...args], { windowsHide: true });
 const transfer = parseAbiItem('event UTXOTransferWithEncryptedValues(uint256[] inputs, uint256[] outputs, uint256 encryptionNonce, uint256[2] ecdhPublicKey, uint256[] encryptedValues, address indexed submitter, bytes data)');
 
 function transferLog(seller, order, amount) {
@@ -62,7 +64,7 @@ test('wallet signs a private sponsorship and one finalized output settles it onc
     rmSync(parent, { recursive: true, force: true });
   });
 
-  const url = await makeSponsorship(directory, port, 'fictional-repo', '99');
+  const url = (await cli('init-sponsor', directory, String(port), 'fictional-repo', '99')).stdout.trim();
   const seller = readJSON(join(directory, 'seller.json'));
   const serviceDirectory = join(directory, 'service');
   const config = readJSON(join(serviceDirectory, 'service.json'));
@@ -70,7 +72,8 @@ test('wallet signs a private sponsorship and one finalized output settles it onc
   assert.equal(config.issuerKey, undefined);
   service = await start(serviceDirectory, config);
   const { profile, sponsorship } = seller;
-  const sponsor = privateKeyToAccount(generatePrivateKey());
+  const walletKey = generatePrivateKey();
+  const sponsor = privateKeyToAccount(walletKey);
   const other = privateKeyToAccount(generatePrivateKey());
   const identity = await encryptionIdentity();
   browser = await chromium.launch({ executablePath: process.env.IGIT_V5_CHROMIUM });
@@ -92,7 +95,12 @@ test('wallet signs a private sponsorship and one finalized output settles it onc
   assert.equal(first.currency, 'pUSDC');
   assert.equal(first.assetDecimals, 6);
   assert.equal(first.poolDecimals, 4);
-  const second = await authorize(profile, sponsor, identity, sponsorship.resource, 'sponsor-order/100');
+  const actorFile = join(parent, 'sponsor.json');
+  const orderFile = join(parent, 'order.json');
+  writeFileSync(actorFile, JSON.stringify({ profile, identity: { ...identity, walletKey } }));
+  await cli('sponsor-order', actorFile, '0.0001', orderFile);
+  const second = readJSON(orderFile);
+  assert.equal(second.amount, '100');
   assert.notEqual(first.recipient, second.recipient);
 
   const transaction = '0x' + '2'.repeat(64);

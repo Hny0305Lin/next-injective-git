@@ -35,6 +35,7 @@ type Profile struct {
 	Directory    string `json:"directory"`
 	RPC          string `json:"rpc"`
 	Origin       string `json:"origin"`
+	WebOrigin    string `json:"webOrigin,omitempty"`
 	ObjectOrigin string `json:"objectOrigin,omitempty"`
 }
 
@@ -43,6 +44,7 @@ type Settings struct {
 	KeyName   string                 `json:"keyName,omitempty"`
 	ObjectDir string                 `json:"objectDir,omitempty"`
 	Storage   *storageconfig.Profile `json:"storage,omitempty"`
+	Listen    string                 `json:"listen,omitempty"`
 	home      string
 }
 
@@ -58,16 +60,31 @@ func loopback(value string) bool {
 
 func (p Profile) validate() error {
 	if p.Version != chain.PrivateSuiteVersion || p.ChainID == 0 || p.ChainID > 1<<53-1 ||
-		!addressPattern.MatchString(p.Directory) || !loopback(p.Origin) || !loopback(p.RPC) {
+		!addressPattern.MatchString(p.Directory) {
 		return errors.New("invalid isolated Suite v5 profile / Suite v5 隔离配置无效")
 	}
-	if p.ObjectOrigin != "" {
-		u, err := url.Parse(p.ObjectOrigin)
-		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || p.ObjectOrigin != "https://"+u.Host {
-			return errors.New("invalid Suite v5 object origin / Suite v5 对象来源无效")
+	if p.WebOrigin == "" {
+		if !loopback(p.Origin) || !loopback(p.RPC) {
+			return errors.New("local Suite v5 requires loopback origins / 本地 Suite v5 需要回环来源")
 		}
+	} else if p.ChainID != 1439 || !httpsOrigin(p.Origin) || !httpsOrigin(p.WebOrigin) ||
+		p.Origin == p.WebOrigin || !httpsOrigin(p.RPC) || p.ObjectOrigin == "" {
+		return errors.New("invalid public Suite v5 testnet profile / Suite v5 公共测试网配置无效")
+	}
+	if p.ObjectOrigin != "" && !httpsOrigin(p.ObjectOrigin) {
+		return errors.New("invalid Suite v5 object origin / Suite v5 对象来源无效")
 	}
 	return nil
+}
+
+func httpsOrigin(value string) bool {
+	u, err := url.Parse(value)
+	return err == nil && u.Scheme == "https" && u.Hostname() != "" &&
+		u.User == nil && value == "https://"+u.Host
+}
+
+func (p Profile) testnetWritesAllowed() bool {
+	return (p.WebOrigin == "" && p.ChainID == 31337) || (p.WebOrigin != "" && p.ChainID == 1439)
 }
 
 func Load(directory string) (Settings, error) {
