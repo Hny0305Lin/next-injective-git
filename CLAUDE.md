@@ -69,6 +69,11 @@ storage onto v3 or IPFS onto v4.
   the allowlist for named testnet directories. Keep test, example, and
   unreviewed addresses out of built-in profiles.
 
+## GitHub Workflow
+
+When asked to commit or push changes to GitHub, use the current branch by
+default. Create a new branch only when the user explicitly requests one.
+
 ## Documentation System
 
 The [next-injective-git-docs repository](https://github.com/Hny0305Lin/next-injective-git-docs)

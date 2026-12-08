@@ -2,6 +2,11 @@
 
 **开始工作前先读 [CLAUDE.md](CLAUDE.md)。项目规则以该文件为准。**
 
+## GitHub 提交
+
+- 提交或推送改动到 GitHub 时，默认沿用当前分支。仅在用户明确要求时创建新分支。
+  详见 [CLAUDE.md 的 GitHub Workflow](CLAUDE.md#github-workflow)。
+
 ## Windows 可执行文件
 
 - 修改 `web/` 以外的源码后，交付前从仓库根目录执行 `.\cli.ps1`，核验并报告
