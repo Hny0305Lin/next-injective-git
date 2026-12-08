@@ -8,11 +8,12 @@
   min-height: 0;
 }
 
-/* Let MapMonitor use the full content width while keeping a measured gutter
-   around the map and its carousel. */
-.content-mapmonitor {
+/* The shared .content rules load later and cap ordinary pages. Keep MapMonitor
+   full-width while preserving a 24px gutter around its map and carousel. */
+.content.content-mapmonitor {
   max-width: none;
   width: 100%;
+  margin: 0;
   padding: 28px 24px 32px;
   flex: 1;
   display: flex;
@@ -21,7 +22,7 @@
 }
 
 @media (max-width: 720px) {
-  .content-mapmonitor {
+  .content.content-mapmonitor {
     padding: 16px 12px 24px;
   }
 }
