@@ -26,7 +26,8 @@ export default function SponsorForm({
   const [txhash, setTxhash] = useState("");
   const [err, setErr] = useState("");
 
-  const tokenNoticeId = useId();
+  const privacyNoticeId = useId();
+  const statusId = useId();
   const isUsdc = token === "USDC";
   const isOwnRepo = connected?.address === addr;
 
@@ -69,7 +70,7 @@ export default function SponsorForm({
           >
             <SelectTrigger
               aria-label="Sponsorship token"
-              aria-describedby={tokenNoticeId}
+              aria-describedby={isUsdc ? `${privacyNoticeId} ${statusId}` : privacyNoticeId}
             >
               <SelectValue />
             </SelectTrigger>
@@ -107,10 +108,14 @@ export default function SponsorForm({
           <button type="button" onClick={openWalletModal} disabled={isUsdc}>Connect Wallet</button>
         )}
       </form>
-      <p className="muted sponsor-status" id={tokenNoticeId} role="status">
-        {isUsdc ? "Select USDC is only supported for private sponsor." : "Select INJ to sponsor."}
+      <p className="muted sponsor-status" id={privacyNoticeId}>
+        USDC is only supported for private sponsorships.
       </p>
-      {!isUsdc && connected && !connected.writable && (
+      {isUsdc ? (
+        <p className="muted sponsor-status" id={statusId} role="status">
+          USDC sponsorship is unavailable for this repository’s Suite. Select INJ to sponsor.
+        </p>
+      ) : connected && !connected.writable && (
         <p className="muted sponsor-status">Switch to Injective EVM testnet to write.</p>
       )}
 

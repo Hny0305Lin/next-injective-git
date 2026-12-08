@@ -680,7 +680,7 @@ input.field:focus {
 .tabs {
   display: flex;
   gap: 2px;
-  border-bottom: 1px solid var(--border);
+  box-shadow: inset 0 -1px 0 var(--border);
   margin: 0 0 14px;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
@@ -695,7 +695,6 @@ input.field:focus {
   font-size: 0.84rem;
   font-weight: 500;
   padding: 8px 12px;
-  margin-bottom: -1px;
   cursor: pointer;
   transition: color 0.12s ease;
   white-space: nowrap;
@@ -2247,8 +2246,7 @@ textarea.field:focus,
   border-color: var(--border);
 }
 
-.repo-transfer-panel,
-.tabs {
+.repo-transfer-panel {
   border-color: var(--border);
 }
 
