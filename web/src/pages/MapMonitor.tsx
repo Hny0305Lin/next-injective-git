@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as Leaflet from "leaflet";
+import "./Monitor.css";
 import "./MapMonitor.css";
 import {
   Activity,

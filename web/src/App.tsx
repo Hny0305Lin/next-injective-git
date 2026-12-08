@@ -170,8 +170,8 @@ export default function App() {
   const isArchiveRoute = isCosmWasmV1ArchivePath(location.pathname);
   // Monitor and MapMonitor are read-only public pages that must stay usable
   // before a SuiteDirectory is configured, like the archive routes.
-  const isMonitorRoute = location.pathname === "/monitor" || location.pathname === "/mapmonitor";
-  const isMapMonitorRoute = location.pathname === "/mapmonitor";
+  const isMapMonitorRoute = location.pathname.replace(/\/+$/, "") === "/mapmonitor";
+  const isMonitorRoute = location.pathname === "/monitor" || isMapMonitorRoute;
   const isStandaloneIpfs = location.pathname === "/ipfs" && !address;
   const needsSuiteVerification = (location.pathname !== "/" && !isStandaloneIpfs) || Boolean(address);
 
