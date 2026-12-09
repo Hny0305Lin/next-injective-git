@@ -224,6 +224,44 @@ forge test --root contracts/evm-v5-private
 
 本次交付使用本地授权服务和磁盘对象存储，支付使用 Injective EVM 测试网 1439。公开索引与合约独立验款的验证范围见上节。公开 v5 Directory、正式 S3/R2 读链路和后台自动验款仍待单独联调。
 
+## 固定 Release 授权服务切换与恢复
+
+GitHub Pages 静态站点继续使用 `https://suite-v5.igit.xyz/`，对应配置字段为 `profile.webOrigin`。在 Cloudflare 中为授权服务另选并先行配置固定 HTTPS API 主机名，填入 `IGIT_V5_RELEASE_ORIGIN`。本地构建与服务启动共用这个显式配置。把命名隧道的公开主机名指向 `http://127.0.0.1:<listenPort>`，将 HTTP Host Header 设为 API 主机名。以系统服务运行 `cloudflared` 和 Node 24，设置进程退出后自动重启。Node 保持监听回环地址。Cloudflare 在边缘提供 HTTPS。
+
+### 切换现有 Release
+
+1. 暂停旧实例。备份现有状态，核对订单和核销记录数，再把 `service/` 和同级 `seller.json` 恢复到常驻主机的受限目录。`service/service.json` 和 `seller.json` 中的原始 `profile.origin` 用于验证迁移前的订单签名。保留原始版本承诺、R2 配置和订单库。`init-release` 用于创建新商品。
+2. 给服务进程注入 `IGIT_V5_R2_READER_ID`、`IGIT_V5_R2_READER_SECRET` 和选定的 `IGIT_V5_RELEASE_ORIGIN`，然后运行 `node cli.mjs serve <状态目录>/service`。保管 `seller.json`，其中含兑付和封装私钥。写入凭证用于卖方发布。授权服务只使用读取凭证查询和发放 R2 下载链接。
+3. 用 `$apiOrigin/health` 检查实时状态。健康时返回 HTTP 200，订单库写入、两项密文对象读取检查或测试网最终区块查询失败时返回 HTTP 503。响应含 `orders`、`storage`、`rpc` 三项布尔值。由外部监控每分钟访问该地址，接入团队值班通知和公开状态页。
+4. 在临时目录放入线上 `/release/` 的 `index.html`，将 `$apiOrigin` 设置为与服务一致的 API 主机名，然后运行 `node build-release-site.mjs <临时-release-目录> <已校验证明文件目录> $apiOrigin`。发布生成的静态文件前，核对 `/profile` 和 `/catalog` 与构建信息一致，再用预先已结算的测试订单验证钱包签名、两个 R2 下载及解密。确认首次创建的旧域名待核验测试订单仍可提交原交易哈希。核对 Pages 发布目录只包含静态文件和公开证明文件。
+
+### 备份与恢复
+
+每天通过 SQLite 在线备份接口取得一致快照，连同原始配置和卖方状态一起加密，存到与服务主机分离的位置。部署记录应注明期望的固定 API 地址及 R2 对象保留位置。以下命令在 Linux 常驻主机运行，`state` 是含 `service/` 和 `seller.json` 的目录。把 `age` 接收者公钥和备份目录交给定时任务，离线保管解密密钥。
+
+```bash
+set -euo pipefail
+umask 077
+stage=$(mktemp -d)
+trap 'rm -r -- "$stage"' EXIT
+mkdir "$stage/service"
+cp "$state/service/service.json" "$stage/service/"
+cp "$state/seller.json" "$stage/"
+sqlite3 "$state/service/orders.sqlite" ".backup '$stage/service/orders.sqlite'"
+test "$(sqlite3 "$stage/service/orders.sqlite" 'PRAGMA integrity_check')" = ok
+archive="$backup_dir/fixed-release-$(date -u +%Y%m%dT%H%M%SZ).tar.age"
+tar -C "$stage" -cf - . | age -r "$backup_recipient" -o "$archive.partial"
+mv -- "$archive.partial" "$archive"
+```
+
+备份示例适用于私有 R2 固定 Release。定期演练时，将备份解密到独立受限目录并核对订单数、核销数和密文清单摘要。R2 私有密文对象需要与订单状态保留相同的恢复周期。发生故障时先根据 `/health` 确定是数据库、R2 或 RPC 问题。若隧道入口不可达，检查常驻主机上的 Node、`cloudflared` 进程、DNS 和 Host 配置。恢复后先验证一笔已有订单可解密，再更新状态页。若必须回滚，保持一个写入实例，并使用恢复后的最新数据库，避免回退已发放的授权或换钥记录。
+
+买家通知模板
+
+> 固定 Release 授权服务暂时不可用。请保留读取密钥、订单文件和原付款交易哈希。请勿重复付款。我们将在状态页更新恢复进度。服务恢复后可用原钱包重新签名下载。若读取密钥丢失，可在页面签名查询订单并登记新读取密钥。待核验订单需要原付款交易哈希。
+
+已核验订单最多允许三次换钥。服务使用同一笔订单和原 grant，原读取公钥失去该订单的下载权限。新密钥须先下载并重新载入。保留原读取密钥仍是恢复原 CypherOS 私密池余额的必要条件。
+
 ## 个人主页的私密付款解锁
 
 独立 Node 实验提供 `/<inj1-address>` 地址形式的个人主页。作者先准备一份 JSON，包含个人显示名称、简介和可选的私有仓库列表、徽章列表（每个列表由字符串组成），以及原子单位字符串价格。下面使用虚构账号和本地模拟支付，个人主页地址由初始化时生成的独立作者测试钱包确定。

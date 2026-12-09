@@ -68,7 +68,7 @@ export const PAGE_SUGGESTIONS: readonly PageSuggestion[] = [
   { label: "Dashboard", to: "/", keywords: ["dashboard", "home"] },
   { label: "Discover repositories", to: "/discover", keywords: ["discover", "repositories", "explore repositories"] },
   { label: "Monitor", to: "/monitor", keywords: ["monitor"] },
-  { label: "MapMonitor", to: "/mapmonitor", keywords: ["mapmonitor", "map monitor", "map"] },
+  { label: "MapMonitor", to: "/mapmonitor", keywords: ["mapmonitor", "map monitor", "mapmonitor", "map"] },
   { label: "Activity", to: "/explorer", keywords: ["explorer", "activity"] },
   { label: "IPFS", to: "/ipfs", keywords: ["ipfs"] },
   { label: "Suite v1 archive", to: "/archive/cosmwasm-v1", keywords: ["archive", "suite v1", "v1 archive", "cosmwasm"] },

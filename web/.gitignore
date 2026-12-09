@@ -1,5 +1,6 @@
 .vercel
 /.vite/
+/public/suite-v5-release/
 .env*
 !.env.example
 .last-run.json

@@ -1189,7 +1189,7 @@ export default function MapMonitor() {
       <div className="monitor-heading">
         <div>
           <div className="monitor-eyebrow">
-            <MapIcon size={15} /> Map monitor <Badge variant="outline">Infrastructure tour</Badge>
+            <MapIcon size={15} /> MapMonitor <Badge variant="outline">Infrastructure tour</Badge>
           </div>
           <h1>Reachable infrastructure</h1>
           <p>Storage buckets, IPFS nodes, and gateways the igit client can reach, on a rotating world tour.</p>

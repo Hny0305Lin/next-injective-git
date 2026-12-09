@@ -3,10 +3,11 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 import { proofFiles } from './release-proof-artifacts.mjs';
+import { stableReleaseOrigin } from './paid-profile.mjs';
 
-const [destination, artifactDir] = process.argv.slice(2);
+const [destination, artifactDir, apiOrigin] = process.argv.slice(2);
 if (!destination || !artifactDir) {
-  throw new Error('Usage: node build-release-site.mjs <existing Release page directory> <CypherOS proof artifacts>');
+  throw new Error('Usage: node build-release-site.mjs <existing Release page directory> <CypherOS proof artifacts> [stable API origin]');
 }
 const out = resolve(destination);
 const currentPage = await readFile(join(out, 'index.html'), 'utf8');
@@ -16,6 +17,8 @@ const { profile, release } = JSON.parse(bootstrap);
 if (profile.version !== 5 || profile.chainId !== 1439 || release.kind !== 'fixed-release') {
   throw new Error('Expected an existing Suite v5 fixed Release on Injective testnet');
 }
+profile.origin = stableReleaseOrigin(apiOrigin ?? profile.origin);
+if (profile.origin === profile.webOrigin) throw new Error('Fixed Release API and Pages require separate origins');
 const artifacts = await Promise.all(Object.values(proofFiles).flat().map(async ([name, length, sha256]) => {
   const bytes = await readFile(join(artifactDir, name));
   if (bytes.length !== length || createHash('sha256').update(bytes).digest('hex') !== sha256) {
@@ -38,5 +41,6 @@ for (const { name, bytes } of artifacts) {
   await writeFile(join(out, 'proof', name), bytes);
 }
 const html = await readFile(join(import.meta.dirname, 'fixed-release-page.html'), 'utf8');
+const publicBootstrap = JSON.stringify({ profile, release }).replaceAll('<', '\\u003c');
 await writeFile(join(out, 'index.html'), html.replace('type="application/json"></script>',
-  () => 'type="application/json">' + bootstrap + '</script>'));
+  () => 'type="application/json">' + publicBootstrap + '</script>'));

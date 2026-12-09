@@ -64,6 +64,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	gitRepo, gitRepoErr := gitio.FromEnv()
 	if suiteInfo != nil && suiteInfo.Version == chain.SuccessorSuiteVersion {
 		if !repoURL.OwnerIsAddress() {
 			return i18n.Errorf(
@@ -83,20 +84,12 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		gitRepo, err := gitio.FromEnv()
-		if err != nil {
-			return err
-		}
 		byosService, err = byos.NewService(registry, gitRepo, byos.ProfileStoreFactory{Profiles: profiles, Chain: registry}, nil)
 		if err != nil {
 			return err
 		}
 	}
 
-	gitRepo, err := gitio.FromEnv()
-	if err != nil {
-		return err
-	}
 	cc, err := chain.NewRegistryBackend(cfg)
 	if err != nil {
 		return err
@@ -155,6 +148,7 @@ func run() error {
 		helper.DeferDetail(notice)
 	}
 	helper.SetByosStorage(byosService)
+	helper.SetLocalRepoError(gitRepoErr)
 	helper.SetPushPreflight(func(needsKubo bool) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()

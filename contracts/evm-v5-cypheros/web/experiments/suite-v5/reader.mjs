@@ -30,9 +30,9 @@ export async function describe(bytes) {
   return { size: bytes.byteLength, sha256: await hash(bytes) };
 }
 
-export const publisherMessage = (profile, resource, manifest) =>
+export const publisherMessage = (profile, resource, manifest, releaseBinding) =>
   ['igit Suite v5 publication (local experiment)', String(profile.chainId), profile.directory,
-    resource, manifest.sha256, String(manifest.size)].join('\n');
+    resource, manifest.sha256, String(manifest.size), ...(releaseBinding ? [JSON.stringify(releaseBinding)] : [])].join('\n');
 
 async function verified(bytes, expected) {
   if (!Number.isSafeInteger(expected.size) || expected.size < 1 || expected.size > maxBytes ||
@@ -42,8 +42,14 @@ async function verified(bytes, expected) {
   return bytes;
 }
 
-export async function post(origin, route, body) {
-  const response = await fetch(new URL('/api/' + route, origin), {
+export async function post(profileOrOrigin, route, body) {
+  const profile = typeof profileOrOrigin === 'string' ? undefined : profileOrOrigin;
+  const origin = profile?.origin ?? profileOrOrigin;
+  const apiBase = profile?.apiBase ?? '';
+  if (apiBase && !/^\/api\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(apiBase)) {
+    throw new Error('Invalid Suite v5 API base path');
+  }
+  const response = await fetch(new URL(apiBase + '/api/' + route, origin), {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store', redirect: 'error',
   });
   if (!response.ok) {
@@ -55,9 +61,12 @@ export async function post(origin, route, body) {
 
 async function readObject(profile, url, expected, key, resource, kind) {
   const location = new URL(url);
+  const apiBase = profile.apiBase ?? '';
+  const sameOriginProxy = location.origin === profile.origin && apiBase &&
+    location.pathname.startsWith(apiBase + '/objects/') && !!location.search;
   const validOrigin = profile.objectOrigin
-    ? location.origin === profile.objectOrigin && location.protocol === 'https:' && !!location.search
-    : location.origin === profile.origin && location.pathname.startsWith('/objects/');
+    ? (location.origin === profile.objectOrigin && location.protocol === 'https:' && !!location.search) || sameOriginProxy
+    : location.origin === profile.origin && location.pathname.startsWith(apiBase + '/objects/');
   if (!validOrigin || location.username || location.password || location.hash) throw new Error('Invalid private object URL');
   if (!Number.isSafeInteger(expected.size) || expected.size < 29 || expected.size > maxBytes) throw new Error('Invalid object size');
   const response = await fetch(location, { redirect: 'error', cache: 'no-store' });
@@ -85,13 +94,13 @@ export async function authorize(profile, wallet, identity, resource, action, opt
     throw new Error('Invalid Suite v5 profile or resource ID');
   }
   const request = { resource, wallet: wallet.address.toLowerCase(), publicKey: identity.publicKey, action };
-  const { nonce, expires } = await post(profile.origin, 'challenge', request);
+  const { nonce, expires } = await post(profile, 'challenge', request);
   if (!/^[0-9a-f]{64}$/.test(nonce) || !Number.isSafeInteger(expires) ||
       expires <= Date.now() || expires > Date.now() + 65_000) throw new Error('Invalid wallet challenge');
   const message = readMessage({ ...request, nonce, expires, keyHash: await hash(decode(request.publicKey)), profile });
   const signature = await wallet.signMessage({ message });
   const route = options.route ?? (action === 'read' ? 'access' : action.split('/')[0]);
-  return post(profile.origin, route, { ...request, nonce, signature, body: options.body });
+  return post(profile, route, { ...request, nonce, signature, body: options.body });
 }
 
 export async function openResource(profile, wallet, identity, resource, { publication } = {}) {
@@ -101,7 +110,7 @@ export async function openResource(profile, wallet, identity, resource, { public
     throw new Error('Access does not match the verified publication');
   }
   if (!(await verifyMessage({ address: profile.publisher, signature: access.signature,
-    message: publisherMessage(profile, resource, access.manifest) }))) throw new Error('Publication signature invalid');
+    message: publisherMessage(profile, resource, access.manifest, access.releaseBinding) }))) throw new Error('Publication signature invalid');
 
   const privateKey = await crypto.subtle.importKey('pkcs8', decode(identity.privateKey), keyAlgorithm, false, ['decrypt']);
   const keyBytes = await crypto.subtle.decrypt({
@@ -112,6 +121,9 @@ export async function openResource(profile, wallet, identity, resource, { public
   const manifest = JSON.parse(text.decode(await readObject(profile, access.manifest.url, access.manifest, key, resource, 'manifest')));
   if (manifest.schema !== 1 || manifest.suiteVersion !== 5 || manifest.resource !== resource ||
       !['git-pack', 'source-tar', profileKind, subscriptionKind].includes(manifest.kind)) throw new Error('Invalid private manifest');
+  if (manifest.kind === 'source-tar' && JSON.stringify(manifest.releaseBinding) !== JSON.stringify(access.releaseBinding)) {
+    throw new Error('Fixed Release repository binding does not match its signed manifest');
+  }
   if (manifest.kind === 'git-pack' && !/^[0-9a-f]{40}$/.test(manifest.commit)) throw new Error('Invalid Git commit');
   const payload = await readObject(profile, access.payloadUrl, manifest.ciphertext, key, resource, 'payload');
   await verified(payload, manifest.plaintext);

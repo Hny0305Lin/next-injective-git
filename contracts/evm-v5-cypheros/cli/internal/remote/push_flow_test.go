@@ -97,6 +97,27 @@ func newPushHelper(c *fakeChain, i *fakeIPFS, r replication.Authorizer) *Helper 
 	return NewHelper(RepoURL{Owner: "inj1owner", Repo: "repo"}, c, i, r, []string{"/dns4/us.example/tcp/4001/p2p/peer"}, fakeGit{}, strings.NewReader(""), io.Discard, io.Discard)
 }
 
+func TestReadOnlyListingWithoutLocalRepository(t *testing.T) {
+	missing := errors.New("no local Git repository")
+	for _, command := range []string{"list", "fetch oid refs/heads/main", "push main:refs/heads/main"} {
+		t.Run(command, func(t *testing.T) {
+			registry := &fakeChain{}
+			var out bytes.Buffer
+			h := NewHelper(RepoURL{Owner: "inj1owner", Repo: "repo"}, registry, nil, nil, nil, nil,
+				strings.NewReader(command+"\n\n"), &out, io.Discard)
+			h.SetLocalRepoError(missing)
+			err := h.Run()
+			if command == "list" {
+				if err != nil || registry.resolveCall != 1 || out.String() != "\n" {
+					t.Fatalf("list returned %q, %v (resolve calls: %d)", out.String(), err, registry.resolveCall)
+				}
+			} else if !errors.Is(err, missing) || registry.resolveCall != 0 {
+				t.Fatalf("%s returned %v (resolve calls: %d)", command, err, registry.resolveCall)
+			}
+		})
+	}
+}
+
 func TestPushGCOnlyAfterUSPinAndChainUpdate(t *testing.T) {
 	c, i, r := &fakeChain{}, &fakeIPFS{}, &fakeAuthorizer{}
 	if err := newPushHelper(c, i, r).pushOne(pushSpec{src: "main", dst: "refs/heads/main"}); err != nil {

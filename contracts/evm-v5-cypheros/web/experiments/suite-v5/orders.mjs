@@ -31,6 +31,15 @@ export class Orders {
       'CREATE TABLE IF NOT EXISTS subscription_terms (orderId TEXT PRIMARY KEY REFERENCES orders(id), expires INTEGER NOT NULL);',
       "CREATE UNIQUE INDEX IF NOT EXISTS cypheros_recipient ON orders(network, pool, recipient) WHERE network = '1439';",
     ].join(' '));
+    if (paidRelease) {
+      this.db.exec(`PRAGMA journal_mode = WAL;
+        CREATE TABLE IF NOT EXISTS release_health (id INTEGER PRIMARY KEY CHECK (id = 1), checked_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS release_key_recoveries (
+          orderId TEXT NOT NULL REFERENCES orders(id), sequence INTEGER NOT NULL, recoveredAt INTEGER NOT NULL,
+          oldKey TEXT NOT NULL, newKey TEXT NOT NULL, oldProof TEXT NOT NULL, newProof TEXT NOT NULL,
+          PRIMARY KEY (orderId, sequence)
+        );`);
+    }
   }
 
   orderFields(buyer, resource, sponsorAmount) {
@@ -134,31 +143,33 @@ export class Orders {
     return this.settle(order, receipt.commitment, JSON.stringify({ receipt, signature, message }), beforeIssue, envelope);
   }
 
-  async verifyProfileEnvelope(order, fulfillment) {
+  async verifyProfileEnvelope(order, fulfillment, replacementKey) {
     if (!this.paidProfile && !this.paidRelease) return;
-    const reader = this.db.prepare('SELECT publicKey FROM profile_order_keys WHERE orderId = ?').get(order.id);
+    const publicKey = replacementKey ?? this.db.prepare('SELECT publicKey FROM profile_order_keys WHERE orderId = ?').get(order.id)?.publicKey;
     const { envelope, signature } = fulfillment ?? {};
-    if (!reader || order.resource !== this.offer.resource || order.digest !== this.offer.digest ||
+    if (!publicKey || order.resource !== this.offer.resource || order.digest !== this.offer.digest ||
         typeof envelope !== 'string' || !/^[A-Za-z0-9_-]{512}$/.test(envelope) ||
         typeof signature !== 'string' ||
         (await recoverMessageAddress({
           message: this.paidRelease
-            ? releaseEnvelopeMessage(this.profile, order, reader.publicKey, envelope)
-            : profileEnvelopeMessage(this.profile, order, reader.publicKey, envelope), signature,
+            ? releaseEnvelopeMessage(this.profile, order, publicKey, envelope)
+            : profileEnvelopeMessage(this.profile, order, publicKey, envelope), signature,
         })).toLowerCase() !== this.profile.publisher) {
       throw new Error('Missing or invalid paid profile key envelope');
     }
     return envelope;
   }
 
-  settlementOrder(orderId) {
+  settlementOrder(orderId, recoveryWallet) {
     if (!this.paidRelease) throw new Error('Fixed Release payments are disabled');
     const order = this.db.prepare([
       'SELECT orders.*, profile_order_keys.publicKey, profile_order_keys.proof',
       'FROM orders JOIN profile_order_keys ON orders.id = profile_order_keys.orderId',
       'WHERE orders.id = ?',
-    ].join(' ')).get(orderId);
+      recoveryWallet ? 'AND buyer = ? AND EXISTS (SELECT 1 FROM redemptions WHERE orderId = orders.id)' : '',
+    ].join(' ')).get(...(recoveryWallet ? [orderId, recoveryWallet] : [orderId]));
     if (!order || order.resource !== this.offer.resource || order.digest !== this.offer.digest) {
+      if (recoveryWallet) return;
       throw new Error('Unknown fixed Release order');
     }
     return { ...order, proof: JSON.parse(order.proof) };
@@ -169,6 +180,43 @@ export class Orders {
     if (!settled) return;
     if (JSON.parse(settled.evidence).receipt.transaction !== transaction) throw new Error('Order already settled');
     return { grantId: settled.grantId };
+  }
+
+  releaseOrders(buyer) {
+    return this.db.prepare(`SELECT orders.id, grantId FROM orders LEFT JOIN redemptions ON orders.id = redemptions.orderId
+      WHERE buyer = ? AND resource = ? AND digest = ? ORDER BY orders.rowid DESC`)
+      .all(buyer, this.offer.resource, this.offer.digest)
+      .map(({ id, grantId }) => ({ id, status: grantId ? 'settled' : 'pending' }));
+  }
+
+  async recoverReleaseKey(order, newKey, proof, fulfillment) {
+    const grant = this.db.prepare('SELECT grantId FROM redemptions WHERE orderId = ?').get(order.id);
+    if (!grant) throw new Error('Only settled Release orders can recover a reading key');
+    if (newKey === order.publicKey) return { orderId: order.id, ...grant };
+    const envelope = await this.verifyProfileEnvelope(order, fulfillment, newKey);
+    return this.transaction(() => {
+      const current = this.db.prepare('SELECT publicKey, proof FROM profile_order_keys WHERE orderId = ?').get(order.id);
+      if (current.publicKey === newKey) return { orderId: order.id, ...grant };
+      if (current.publicKey !== order.publicKey) throw new Error('Release reading key changed. Retry with a new challenge');
+      const history = this.db.prepare('SELECT oldKey, newKey FROM release_key_recoveries WHERE orderId = ?').all(order.id);
+      if (history.length >= 3) throw new Error('Release reading key recovery limit reached');
+      if (history.some(({ oldKey, newKey: previousKey }) => newKey === oldKey || newKey === previousKey) ||
+          this.db.prepare(`SELECT 1 FROM profile_order_keys JOIN orders ON orders.id = profile_order_keys.orderId
+            WHERE buyer = ? AND resource = ? AND digest = ? AND publicKey = ?`).get(order.buyer, order.resource, order.digest, newKey)) {
+        throw new Error('Use a new reading key for this Release order');
+      }
+      const newProof = JSON.stringify(proof);
+      this.db.prepare('INSERT INTO release_key_recoveries VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(order.id, history.length + 1, Date.now(), current.publicKey, newKey, current.proof, newProof);
+      this.db.prepare('UPDATE profile_order_keys SET publicKey = ?, proof = ?, envelope = ? WHERE orderId = ?')
+        .run(newKey, newProof, envelope, order.id);
+      return { orderId: order.id, ...grant };
+    });
+  }
+
+  checkWritable() {
+    this.db.prepare(`INSERT INTO release_health VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET checked_at = excluded.checked_at`)
+      .run(Date.now());
   }
 
   settle(order, commitment, evidence, beforeIssue, envelope) {

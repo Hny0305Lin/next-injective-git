@@ -32,15 +32,16 @@ const (
 
 // Helper runs the remote-helper conversation over in/out.
 type Helper struct {
-	url         RepoURL
-	chain       chain.RepoRegistryBackend
-	ipfs        ipfsClient
-	replication replication.Authorizer
-	uploadPeers []string
-	git         gitRepo
-	preflight   func(needsKubo bool) error
-	byos        *byos.Service
-	tmp         string
+	url          RepoURL
+	chain        chain.RepoRegistryBackend
+	ipfs         ipfsClient
+	replication  replication.Authorizer
+	uploadPeers  []string
+	git          gitRepo
+	localRepoErr error
+	preflight    func(needsKubo bool) error
+	byos         *byos.Service
+	tmp          string
 
 	// verbosity filters progress lines; envPinned records an IGIT_QUIET /
 	// IGIT_VERBOSE override, which must win over git's option command.
@@ -62,6 +63,12 @@ type Helper struct {
 	// remoteRefs caches the on-chain refs fetched during `list`.
 	remoteRefs map[string]chain.RefInfo
 	resolved   *chain.ResolvedRepo
+}
+
+// SetLocalRepoError preserves Git discovery errors for fetch and push. Ref
+// listing, including git ls-remote outside a checkout, needs no local Git data.
+func (h *Helper) SetLocalRepoError(err error) {
+	h.localRepoErr = err
 }
 
 // SetPushPreflight installs a callback that runs once per push batch before
@@ -261,10 +268,16 @@ func (h *Helper) Run() error {
 				return err
 			}
 		case strings.HasPrefix(line, "fetch "):
+			if h.localRepoErr != nil {
+				return h.localRepoErr
+			}
 			if err := h.cmdFetchBatch(line); err != nil {
 				return err
 			}
 		case strings.HasPrefix(line, "push "):
+			if h.localRepoErr != nil {
+				return h.localRepoErr
+			}
 			if err := h.cmdPushBatch(line); err != nil {
 				return err
 			}

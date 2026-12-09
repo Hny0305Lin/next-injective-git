@@ -1582,7 +1582,6 @@ func cmdSuite(cfg config.Config, args []string) error {
 	if err := cfg.ValidateContract(); err != nil {
 		return err
 	}
-	registry := chain.NewEVMSuiteRegistry(cfg)
 	// Full suite verification is a long sequence of dependent reads: chain ID,
 	// block, directory code and fields, coordinator code and bindings, then six
 	// calls for each of the seven modules. Against the public Injective testnet
@@ -1591,7 +1590,8 @@ func cmdSuite(cfg config.Config, args []string) error {
 	// themselves stay fail-closed.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	info, err := registry.SuiteInfo(ctx)
+	info, err := chain.VerifyAnyKnownSuite(ctx, chain.NewEVMRPC(cfg.EffectiveEVMRPC()),
+		cfg.EffectiveEVMSuiteDirectoryAddress(), cfg.EffectiveEVMChainID())
 	if err != nil {
 		return err
 	}

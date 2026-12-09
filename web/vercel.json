@@ -4,7 +4,25 @@
   "installCommand": "npm ci",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "functions": {
+    "api/suite-v5.mjs": {
+      "maxDuration": 60
+    }
+  },
   "rewrites": [
+    { "source": "/suite-v5-release/proof/:name", "destination": "/api/suite-v5?path=/proof/:name" },
+    { "source": "/api/suite-v5/:path*", "destination": "/api/suite-v5?path=/:path*" },
     { "source": "/((?!assets/[^/]+-[A-Za-z0-9_-]{8}[.](?:js|css)$).*)", "destination": "/index.html" }
+  ],
+  "headers": [
+    {
+      "source": "/suite-v5-release/:path*",
+      "headers": [
+        { "key": "Content-Security-Policy", "value": "frame-ancestors 'self'" },
+        { "key": "X-Frame-Options", "value": "SAMEORIGIN" },
+        { "key": "Referrer-Policy", "value": "no-referrer" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" }
+      ]
+    }
   ]
 }

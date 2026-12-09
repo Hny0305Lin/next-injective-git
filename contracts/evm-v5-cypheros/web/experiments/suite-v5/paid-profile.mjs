@@ -32,3 +32,14 @@ export const releaseEnvelopeMessage = (profile, order, publicKey, envelope) =>
 export const settlementMessage = (profile, order, transaction) =>
   JSON.stringify(['igit-v5-cypheros-settlement-request', profile.origin, profile.chainId, profile.directory,
     order.id, order.buyer, order.resource, order.digest, transaction]);
+
+export const releaseOrderID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+export function stableReleaseOrigin(value) {
+  const url = new URL(value);
+  if (url.origin !== value || url.protocol !== 'https:' ||
+      /(?:^|\.)trycloudflare\.com$/.test(url.hostname)) {
+    throw new Error('Fixed Release requires a stable HTTPS API origin');
+  }
+  return url.origin;
+}

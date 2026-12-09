@@ -4,8 +4,9 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, existsSync, w
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import { createReleaseArchive } from './release-archive.mjs';
 import { authorize, encryptionIdentity, hash, maxBytes, openResource, post } from './reader.mjs';
-import { ownerPath, profileKind } from './paid-profile.mjs';
+import { ownerPath, profileKind, stableReleaseOrigin } from './paid-profile.mjs';
 import { subscriptionKind, subscriptionTerms } from './subscription.mjs';
 import { workspaceTerms } from './workspace-crypto.mjs';
 import { cypherosAssets, parsePaymentAmount, validatePaymentConfig } from './cypheros.mjs';
@@ -101,22 +102,37 @@ export async function makeProfile(directory, port, content, paymentConfig) {
 }
 
 export async function makeFixedRelease(directory, publicProfile, metadata, paymentConfig, payload) {
+  const binding = metadata?.binding;
   if (existsSync(directory)) throw new Error('Destination already exists / 目标已存在');
   if (!Buffer.isBuffer(payload) || payload.length < 1 || payload.length > maxBytes - 28 ||
       typeof metadata?.title !== 'string' || !metadata.title.trim() || metadata.title.length > 120 ||
       typeof metadata?.description !== 'string' || metadata.description.length > 1000 ||
       (metadata.filename !== undefined && (typeof metadata.filename !== 'string' ||
-        !/^[A-Za-z0-9._-]{1,100}$/.test(metadata.filename)))) {
+        !/^[A-Za-z0-9._-]{1,100}$/.test(metadata.filename))) ||
+      binding?.schema !== 1 || binding.chainId !== 1439 ||
+      binding.directory !== publicProfile?.directory?.toLowerCase() ||
+      !/^0x[0-9a-f]{64}$/.test(binding.repositoryId ?? '') ||
+      !/^0x[0-9a-f]{40}$/.test(binding.repositoryOwner ?? '') ||
+      typeof binding.repositoryName !== 'string' || !/^[A-Za-z0-9._-]{1,100}$/.test(binding.repositoryName) ||
+      !/^[a-f0-9]{40}$/.test(binding.sourceCommit ?? '') || !Array.isArray(binding.files) ||
+      binding.files.length < 1 || binding.files.length > 100 ||
+      binding.files.some((file) => !file || typeof file.path !== 'string' || !file.path ||
+        !/^[a-f0-9]{64}$/.test(file.sha256 ?? '') || !/^[a-f0-9]{40}$/.test(file.gitBlobOid ?? '')) ||
+      new Set(binding.files.map((file) => file.path)).size !== binding.files.length) {
     throw new Error('Invalid fixed Release archive or metadata');
   }
   const origin = new URL(publicProfile?.origin);
   const local = origin.protocol === 'http:' && origin.hostname === '127.0.0.1' && Boolean(origin.port);
+  if (!local) stableReleaseOrigin(publicProfile.origin);
   const webOrigin = publicProfile?.webOrigin;
   if ((!local && (origin.protocol !== 'https:' || typeof webOrigin !== 'string' ||
-      !webOrigin.startsWith('https://') || new URL(webOrigin).origin !== webOrigin || webOrigin === origin.origin)) ||
+      !webOrigin.startsWith('https://') || new URL(webOrigin).origin !== webOrigin)) ||
       origin.origin !== publicProfile.origin || !/^0x[0-9a-f]{40}$/.test(publicProfile.directory ?? '') ||
       publicProfile.chainId !== 1439) {
     throw new Error('Invalid Suite v5 public test profile');
+  }
+  if (publicProfile.apiBase && !/^\/api\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(publicProfile.apiBase)) {
+    throw new Error('Invalid Suite v5 API base path');
   }
   const listenPort = Number(publicProfile.listenPort ?? origin.port);
   if (!Number.isInteger(listenPort) || listenPort < 1024 || listenPort > 65535) {
@@ -130,16 +146,17 @@ export async function makeFixedRelease(directory, publicProfile, metadata, payme
   const writer = storage && (await import('./release-storage.mjs')).releaseStorage(storage, 'WRITER');
   const profile = { version: 5, origin: origin.origin, webOrigin, listenPort,
     chainId: publicProfile.chainId, directory: publicProfile.directory.toLowerCase(),
+    ...(publicProfile.apiBase ? { apiBase: publicProfile.apiBase } : {}),
     publisher: publisher.address.toLowerCase(), objectOrigin: storage?.origin };
   const serviceDirectory = join(directory, 'service');
   mkdirSync(directory, { mode: 0o700 });
   const { publishFixedRelease } = await import('./publisher.mjs');
-  const { record, contentKey } = await publishFixedRelease(serviceDirectory, profile, publisher, payload, writer);
+  const { record, contentKey } = await publishFixedRelease(serviceDirectory, profile, publisher, payload, writer, binding);
   const offer = { resource: record.resource, digest: record.manifest.sha256, amount: paymentConfig?.payment?.amount };
   const payment = validatePaymentConfig(paymentConfig.payment, offer);
   const catalog = { release: { kind: 'fixed-release', resource: record.resource, digest: offer.digest,
     title: metadata.title.trim(), description: metadata.description, filename: metadata.filename ?? 'source.tar',
-    manifest: { sha256: offer.digest, size: record.manifest.size }, signature: record.signature } };
+    manifest: { sha256: offer.digest, size: record.manifest.size }, signature: record.signature, binding } };
   const config = { profile, catalog, accounts: {}, invites: [], resources: { [record.resource]: record }, offer, verifier, payment, storage };
   writeJSON(join(serviceDirectory, 'service.json'), config);
   writeJSON(join(directory, 'seller.json'), { profile, offer, publisherKey, contentKey, payment,
@@ -278,6 +295,13 @@ async function main([command, ...args]) {
       readJSON(args[3]), readFileSync(args[4])));
     return;
   }
+  if (command === 'pack-release' && args.length === 5) {
+    const { payload, binding, archiveSha256 } = createReleaseArchive(
+      resolve(args[0]), readJSON(args[1]), args[2], readJSON(args[3]));
+    writeFileSync(resolve(args[4]), payload, { flag: 'wx', mode: 0o600 });
+    console.log(JSON.stringify({ archiveSha256, binding }));
+    return;
+  }
   if (command === 'init-subscription' && [3, 4].includes(args.length) && /^\d+$/.test(args[1]) &&
       Number(args[1]) >= 1024 && Number(args[1]) <= 65535) {
     console.log(await makeSubscription(resolve(args[0]), Number(args[1]), readJSON(args[2]), args[3] && readJSON(args[3])));
@@ -308,8 +332,9 @@ async function main([command, ...args]) {
     const { start } = await import('./service.mjs');
     const directory = resolve(args[0]);
     const config = readJSON(join(directory, 'service.json'));
-    await start(directory, config, { demoWallets: args[1] === '--demo-wallets' });
-    console.log(config.profile.origin);
+    const service = await start(directory, config, { demoWallets: args[1] === '--demo-wallets',
+      releaseOrigin: process.env.IGIT_V5_RELEASE_ORIGIN });
+    console.log(service.origin);
     return;
   }
   if (command === 'settle-cypheros' && args.length === 4 && /^(0|[1-9]\d*)$/.test(args[3])) {
@@ -376,7 +401,7 @@ async function main([command, ...args]) {
     else exportGit(resolve(destination), manifest.commit, payload);
     return;
   }
-  throw new Error('Usage / 用法: cli.mjs init <new-directory> <port> | init-profile <new-directory> <port> <profile.json> [<payment-config.json>] | init-release <new-directory> <public-profile.json> <release-metadata.json> <payment-config.json> <source.tar> | init-subscription <new-directory> <port> <terms.json> [<payment-config.json>] | publish-update <directory> <update.json> | fulfill-subscription <directory> | init-workspace <directory> <port> <repository> | workspace-member <owner.json> <resource> <wallet> <invite|revoke> | init-sponsor <new-directory> <port> <repository> <first-block> [<minimum-USDC>] | sponsor-order <wallet.json> <amount-USDC> <order.json> | serve <directory> [--demo-wallets] | read <wallet.json> <resource> <output> | order <wallet.json> <resource> <order.json> | invite <owner.json> <resource> <wallet> | revoke <owner.json> <resource> <wallet> | simulate <directory> <order.json> | settle-cypheros <seller.json> <order.json> <tx-hash> <output-index>');
+  throw new Error('Usage / 用法: cli.mjs init <new-directory> <port> | init-profile <new-directory> <port> <profile.json> [<payment-config.json>] | init-release <new-directory> <public-profile.json> <release-metadata.json> <payment-config.json> <source.tar> | pack-release <worktree> <repository-binding.json> <commit> <paths.json> <source.tar> | init-subscription <new-directory> <port> <terms.json> [<payment-config.json>] | publish-update <directory> <update.json> | fulfill-subscription <directory> | init-workspace <directory> <port> <repository> | workspace-member <owner.json> <resource> <wallet> <invite|revoke> | init-sponsor <new-directory> <port> <repository> <first-block> [<minimum-USDC>] | sponsor-order <wallet.json> <amount-USDC> <order.json> | serve <directory> [--demo-wallets] | read <wallet.json> <resource> <output> | order <wallet.json> <resource> <order.json> | invite <owner.json> <resource> <wallet> | revoke <owner.json> <resource> <wallet> | simulate <directory> <order.json> | settle-cypheros <seller.json> <order.json> <tx-hash> <output-index>');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

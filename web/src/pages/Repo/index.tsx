@@ -54,6 +54,7 @@ import CommitView from "./CommitView";
 import RefsTab from "./RefsTab";
 import SponsorsTab from "./SponsorsTab";
 import { findRef, parseView, shortRef } from "./useRepoViews";
+import SuiteV5Repo from "./SuiteV5Repo";
 
 // The https clone URL must reference the public site, not whatever origin
 // this UI is served from (localhost dev, preview deployments).
@@ -73,6 +74,14 @@ interface PageResolvedRepo extends Omit<ResolvedRepo, "repoId"> {
 }
 
 export default function Repo({ contractKind = "evm-v2" }: RepoProps) {
+  const [routeSearch] = useSearchParams();
+  if (contractKind !== "cosmwasm-v1" && routeSearch.get("suite") === "5") {
+    return <SuiteV5Repo />;
+  }
+  return <ExistingSuiteRepo contractKind={contractKind} />;
+}
+
+function ExistingSuiteRepo({ contractKind = "evm-v2" }: RepoProps) {
   const params = useParams();
   const owner = params.owner ?? "";
   const repo = params.repo ?? "";

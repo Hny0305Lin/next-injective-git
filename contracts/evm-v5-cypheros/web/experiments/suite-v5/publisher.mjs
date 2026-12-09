@@ -50,8 +50,10 @@ async function publish(directory, profile, publisher, payload, metadata, audienc
     envelopes[wallet] = await seal(profile, resource, identity.publicKey, raw);
   }
   raw.fill(0);
-  const signature = await publisher.signMessage({ message: publisherMessage(profile, resource, manifest) });
+  const releaseBinding = metadata.releaseBinding;
+  const signature = await publisher.signMessage({ message: publisherMessage(profile, resource, manifest, releaseBinding) });
   return { resource, manifest, object: object.id, signature, envelopes,
+    ...(releaseBinding ? { releaseBinding } : {}),
     ...(metadata.kind === subscriptionKind ? { payloadCommitment: { size: object.size, sha256: object.sha256 } } : {}) };
 }
 
@@ -63,12 +65,13 @@ export async function publishProfile(directory, profile, publisher, input) {
   return { record, contentKey };
 }
 
-export async function publishFixedRelease(directory, profile, publisher, payload, storage) {
+export async function publishFixedRelease(directory, profile, publisher, payload, storage, releaseBinding) {
   mkdirSync(storage ? directory : join(directory, 'objects'), { recursive: true });
   const raw = randomBytes(32);
   const contentKey = encode(raw);
   try {
-    const record = await publish(directory, profile, publisher, payload, { kind: 'source-tar' }, {}, raw, storage);
+    const record = await publish(directory, profile, publisher, payload,
+      { kind: 'source-tar', releaseBinding }, {}, raw, storage);
     return { record, contentKey };
   } finally {
     raw.fill(0);
@@ -129,7 +132,7 @@ export async function wrapProfileOrder(seller, order) {
   }
 }
 
-export async function wrapReleaseOrder(seller, order) {
+export async function wrapReleaseOrder(seller, order, { originalOrigin = seller.profile.origin, action = 'order' } = {}) {
   const { profile, offer, publisherKey } = seller;
   const publisher = privateKeyToAccount(publisherKey);
   if (publisher.address.toLowerCase() !== profile.publisher || order.resource !== offer.resource ||
@@ -139,8 +142,8 @@ export async function wrapReleaseOrder(seller, order) {
   const { nonce, expires, signature: proofSignature } = order.proof ?? {};
   if (!/^[0-9a-f]{64}$/.test(nonce ?? '') || !Number.isSafeInteger(expires) ||
       !(await verifyMessage({ address: order.buyer, signature: proofSignature, message: readMessage({
-        nonce, expires, profile, wallet: order.buyer, resource: order.resource,
-        keyHash: await hash(decode(order.publicKey)), action: 'order',
+        nonce, expires, profile: { ...profile, origin: order.proof.origin ?? originalOrigin },
+        wallet: order.buyer, resource: order.resource, keyHash: await hash(decode(order.publicKey)), action,
       }) }))) throw new Error('Invalid buyer fixed Release order signature');
   const key = decode(seller.contentKey);
   try {

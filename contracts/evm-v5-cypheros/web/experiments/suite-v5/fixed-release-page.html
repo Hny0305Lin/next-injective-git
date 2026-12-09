@@ -42,13 +42,27 @@
       <a id="download-release" download hidden>下载已验证的 Release</a>
       <details id="release-data" hidden>
         <summary>载入已有读取密钥或恢复订单</summary>
-        <label for="key-file">创建过订单的买家请选择原来的读取密钥文件</label>
+        <label for="key-file">选择已保存在设备上的读取密钥文件</label>
         <input id="key-file" type="file" accept=".json,application/json">
         <div>
           <button type="button" id="generate" disabled>生成并下载新读取密钥</button>
           <button type="button" id="order" disabled>找回订单</button>
           <button type="button" id="read" disabled>签名读取已购 Release</button>
         </div>
+        <p>请备份读取密钥。已付款的订单可用原钱包换钥。CypherOS 池余额仍需原密钥。</p>
+        <details>
+          <summary>读取密钥丢失</summary>
+          <p>生成并载入新读取密钥，再用原钱包查询订单。已付款但待核验的订单需要提供原交易哈希。</p>
+          <button type="button" id="list-recovery" disabled>查询我的订单</button>
+          <div id="recovery-orders" hidden>
+            <label for="recovery-order">选择要换钥的订单</label>
+            <select id="recovery-order"></select>
+            <div id="recovery-payment" hidden>
+              <label for="recovery-transaction">原付款交易哈希<input id="recovery-transaction" type="text" inputmode="text" autocomplete="off" spellcheck="false"></label>
+            </div>
+            <button type="button" id="recover-key" disabled>签名更换读取密钥</button>
+          </div>
+        </details>
         <div id="payment-details" hidden>
           <p class="mono" id="recipient"></p>
           <p class="mono" id="order-id"></p>

@@ -1,26 +1,61 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer as httpServer } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { build } from 'esbuild';
-import { recoverMessageAddress, verifyMessage } from 'viem';
+import { createPublicClient, http, recoverMessageAddress, verifyMessage } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { decode, encode, hash, keyAlgorithm, publisherMessage, readMessage } from './reader.mjs';
 import { Orders } from './orders.mjs';
-import { ownerPath, profileKind, settlementMessage } from './paid-profile.mjs';
+import { ownerPath, profileKind, releaseOrderID, settlementMessage, stableReleaseOrigin } from './paid-profile.mjs';
 import { verifyPlan } from './subscription.mjs';
 import { SubscriptionStore } from './subscription-store.mjs';
 import { Workspace } from './workspace-store.mjs';
 import { verifyWorkspace } from './workspace-crypto.mjs';
-import { denomination, matchesPayment, paymentAsset } from './cypheros.mjs';
+import { cypherosTestnet, denomination, matchesPayment, paymentAsset } from './cypheros.mjs';
 import { sponsorAction, verifySponsorship } from './sponsorship.mjs';
 import { attestPayment, privateTransferAddress } from './verify-cypheros.mjs';
 import { wrapReleaseOrder } from './publisher.mjs';
+import { releaseObjectToken } from './release-storage.mjs';
 
 const address = /^0x[0-9a-f]{40}$/;
 const opaqueID = /^[0-9a-f]{32}$/;
 const nonceTTL = 60_000;
 const linkTTL = 30_000;
+
+class ChallengeStore {
+  constructor(db) {
+    this.db = db;
+    db.exec('CREATE TABLE IF NOT EXISTS release_challenges (nonce TEXT PRIMARY KEY, value TEXT NOT NULL, expires INTEGER NOT NULL)');
+  }
+
+  get(nonce) {
+    const row = this.db.prepare('SELECT value FROM release_challenges WHERE nonce = ?').get(nonce);
+    return row ? JSON.parse(row.value) : undefined;
+  }
+
+  set(nonce, value) {
+    this.db.prepare('INSERT OR REPLACE INTO release_challenges VALUES (?, ?, ?)')
+      .run(nonce, JSON.stringify(value), value.expires);
+    return this;
+  }
+
+  delete(nonce) {
+    const row = this.db.prepare('SELECT 1 AS found FROM release_challenges WHERE nonce = ?').get(nonce);
+    this.db.prepare('DELETE FROM release_challenges WHERE nonce = ?').run(nonce);
+    return Boolean(row);
+  }
+
+  get size() {
+    return this.db.prepare('SELECT COUNT(*) AS count FROM release_challenges').get().count;
+  }
+
+  *[Symbol.iterator]() {
+    const rows = this.db.prepare('SELECT nonce, value FROM release_challenges').all();
+    for (const row of rows) yield [row.nonce, JSON.parse(row.value)];
+  }
+}
 
 function send(res, payload, status = 200, type = 'application/json') {
   res.writeHead(status, {
@@ -42,21 +77,34 @@ async function body(req, maxLength = 8192) {
   return JSON.parse(Buffer.concat(chunks).toString());
 }
 
-export async function start(directory, config, { web = true, demoWallets = false, paymentVerifier = attestPayment } = {}) {
-  const { profile, catalog, resources, publicSnapshot, accounts, offer, verifier, payment } = config;
+async function checkReleaseRPC() {
+  const client = createPublicClient({ transport: http(cypherosTestnet.rpc, { timeout: 5000, retryCount: 0 }) });
+  const [chainId, block] = await Promise.all([client.getChainId(), client.getBlock({ blockTag: 'finalized' })]);
+  if (chainId !== 1439 || typeof block.number !== 'bigint') throw new Error('Invalid fixed Release RPC');
+}
+
+export async function start(directory, config, { web = true, demoWallets = false, paymentVerifier = attestPayment,
+  releaseOrigin, checkRPC = checkReleaseRPC, listen = true, orderPath: configuredOrderPath } = {}) {
+  const { catalog, resources, publicSnapshot, accounts, offer, verifier, payment } = config;
+  const paidRelease = catalog.release?.kind === 'fixed-release';
+  if (releaseOrigin !== undefined && !paidRelease) throw new Error('API origin override requires a fixed Release');
+  const originalOrigin = config.profile.origin;
+  const profile = releaseOrigin === undefined ? config.profile : { ...config.profile, origin: stableReleaseOrigin(releaseOrigin) };
   const origin = new URL(profile.origin);
   const localProfile = origin.protocol === 'http:' && origin.hostname === '127.0.0.1' && Boolean(origin.port);
   const webOrigin = profile.webOrigin;
   const validWebOrigin = typeof webOrigin === 'string' && webOrigin.startsWith('https://') &&
-    new URL(webOrigin).origin === webOrigin && webOrigin !== origin.origin;
-  const paidRelease = catalog.release?.kind === 'fixed-release';
+    new URL(webOrigin).origin === webOrigin;
+  const apiBase = profile.apiBase ?? '';
+  if (paidRelease && !localProfile) stableReleaseOrigin(profile.origin);
   if (profile.version !== 5 || origin.origin !== profile.origin || (!localProfile &&
       !(paidRelease && profile.chainId === 1439 && origin.protocol === 'https:' && validWebOrigin)) ||
-      (profile.webOrigin && !(paidRelease && validWebOrigin))) {
+      (profile.webOrigin && !(paidRelease && validWebOrigin)) ||
+      (apiBase && !/^\/api\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(apiBase))) {
     throw new Error('Expected an isolated Suite v5 origin and an optional HTTPS web origin');
   }
-  const listenPort = Number(profile.listenPort ?? origin.port);
-  if (!Number.isInteger(listenPort) || listenPort < 1 || listenPort > 65535) {
+  const listenPort = listen ? Number(profile.listenPort ?? origin.port) : 0;
+  if (listen && (!Number.isInteger(listenPort) || listenPort < 1 || listenPort > 65535)) {
     throw new Error('Invalid Suite v5 service listen port');
   }
   const paidProfile = catalog.ownerProfile;
@@ -90,6 +138,11 @@ export async function start(directory, config, { web = true, demoWallets = false
   }
   if (paidRelease && (!payment || catalog.release.resource !== offer?.resource ||
       catalog.release.digest !== offer?.digest || offer?.digest !== resources[offer?.resource]?.manifest?.sha256 ||
+      catalog.release.binding?.schema !== 1 || catalog.release.binding.chainId !== profile.chainId ||
+      catalog.release.binding.directory?.toLowerCase() !== profile.directory.toLowerCase() ||
+      !/^0x[0-9a-f]{64}$/.test(catalog.release.binding.repositoryId ?? '') ||
+      !/^[0-9a-f]{40}$/.test(catalog.release.binding.sourceCommit ?? '') ||
+      !Array.isArray(catalog.release.binding.files) || catalog.release.binding.files.length < 1 ||
       demoWallets || plan || room || sponsorship || paidProfile)) {
     throw new Error('Expected a paid fixed Release with a matching encrypted source archive');
   }
@@ -100,12 +153,13 @@ export async function start(directory, config, { web = true, demoWallets = false
   let seller;
   let storage;
   if (paidRelease) {
-    seller = JSON.parse(readFileSync(join(directory, '..', 'seller.json'), 'utf8'));
+    seller = config.seller ?? JSON.parse(readFileSync(join(directory, '..', 'seller.json'), 'utf8'));
     const publisher = privateKeyToAccount(seller.publisherKey).address.toLowerCase();
     const issuer = privateKeyToAccount(seller.issuerKey).address.toLowerCase();
     const entry = resources[offer.resource];
     if (publisher !== profile.publisher || issuer !== payment.issuer ||
-        ['origin', 'directory', 'chainId', 'version', 'publisher'].some(field => seller.profile[field] !== profile[field]) ||
+        seller.profile.origin !== originalOrigin ||
+        ['directory', 'chainId', 'version', 'publisher'].some(field => seller.profile[field] !== profile[field]) ||
         seller.offer.resource !== offer.resource || seller.offer.digest !== offer.digest ||
         !matchesPayment(seller.payment, payment) || seller.payment.firstBlock !== payment.firstBlock ||
         decode(seller.contentKey).length !== 32 || payment.recipients.some(recipient =>
@@ -113,10 +167,13 @@ export async function start(directory, config, { web = true, demoWallets = false
           privateTransferAddress(BigInt(seller.recipientScalars[recipient])) !== recipient) ||
         !opaqueID.test(entry.manifest.id) || !opaqueID.test(entry.object) ||
         entry.signature !== catalog.release.signature || entry.manifest.size !== catalog.release.manifest?.size ||
-        offer.digest !== catalog.release.manifest?.sha256 || !await verifyMessage({ address: publisher,
-          signature: entry.signature, message: publisherMessage(profile, offer.resource, entry.manifest) })) {
+        offer.digest !== catalog.release.manifest?.sha256 ||
+        JSON.stringify(entry.releaseBinding) !== JSON.stringify(catalog.release.binding) ||
+        !await verifyMessage({ address: publisher, signature: entry.signature,
+          message: publisherMessage(profile, offer.resource, entry.manifest, catalog.release.binding) })) {
       throw new Error('Fixed Release seller credentials do not match the public offer');
     }
+    seller = { ...seller, profile: { ...seller.profile, origin: profile.origin } };
     if (config.storage) storage = (await import('./release-storage.mjs')).releaseStorage(config.storage, 'READER');
     if (config.storage?.origin !== profile.objectOrigin || (!localProfile && !storage)) {
       throw new Error('Public fixed Release requires private R2 ciphertext storage');
@@ -137,10 +194,15 @@ export async function start(directory, config, { web = true, demoWallets = false
       demoReaders.set('/demo-wallets/' + role, fixture);
     }
   }
-  const challenges = new Map();
-  const urlKey = randomBytes(32);
-  const orders = new Orders(join(directory, 'orders.sqlite'), profile, offer, verifier, payment,
+  const orderPath = configuredOrderPath ?? join(directory, 'orders.sqlite');
+  if (releaseOrigin !== undefined && originalOrigin !== profile.origin && !existsSync(orderPath)) {
+    throw new Error('Restore the existing fixed Release orders.sqlite before changing the API origin');
+  }
+  const orders = new Orders(orderPath, profile, offer, verifier, payment,
     Boolean(paidProfile), plan, sponsorship, paidRelease);
+  const challenges = new ChallengeStore(orders.db);
+  const urlKey = config.objectProxyKey ? Buffer.from(config.objectProxyKey) : randomBytes(32);
+  if (urlKey.length !== 32) throw new Error('Invalid fixed Release object proxy key');
   const subscriptions = plan && new SubscriptionStore(orders, directory, profile, plan);
   const workspace = room && new Workspace(join(directory, 'workspace.sqlite'), profile, room.resource, room.ownerKey);
   const invites = new Set(config.invites.map(({ wallet, resource }) => wallet + '/' + resource));
@@ -155,12 +217,47 @@ export async function start(directory, config, { web = true, demoWallets = false
     bundle: true, write: false, minify: true, logLevel: 'silent',
   })).outputFiles[0].contents : null;
 
-  const mac = (object, expires) => createHmac('sha256', urlKey).update(object + '/' + expires).digest();
+  const mac = (object, expires) => releaseObjectToken(urlKey, object, expires);
   const link = (object) => {
-    if (storage) return storage.link(object);
+    if (storage && !apiBase) return storage.link(object);
     const expires = Date.now() + linkTTL;
-    return profile.origin + '/objects/' + object + '?expires=' + expires + '&token=' + mac(object, expires).toString('hex');
+    const url = new URL(apiBase + '/objects/' + object, profile.origin);
+    url.searchParams.set('expires', String(expires));
+    url.searchParams.set('token', mac(object, expires).toString('hex'));
+    return url.toString();
   };
+
+  async function checkObjects() {
+    const { manifest, object } = resources[offer.resource];
+    await Promise.all([manifest.id, object].map(async (id) => {
+      if (storage) return storage.check(id);
+      const file = await open(join(directory, 'objects', id), 'r');
+      try {
+        if (!(await file.stat()).isFile()) throw new Error('Fixed Release ciphertext is unavailable');
+      } finally {
+        await file.close();
+      }
+    }));
+  }
+
+  let health;
+  let healthUntil = 0;
+  async function releaseHealth() {
+    if (Date.now() >= healthUntil) {
+      healthUntil = Date.now() + 10_000;
+      const probes = { orders: () => orders.checkWritable(), storage: checkObjects, rpc: checkRPC };
+      health = Promise.all(Object.entries(probes).map(async ([name, check]) => {
+        try {
+          await check();
+          return [name, true];
+        } catch {
+          return [name, false];
+        }
+      })).then(Object.fromEntries);
+    }
+    const checks = await health;
+    return { ok: Object.values(checks).every(Boolean), checks };
+  }
 
   const handle = async (req, res) => {
     const url = new URL(req.url, origin);
@@ -180,6 +277,10 @@ export async function start(directory, config, { web = true, demoWallets = false
       res.writeHead(204);
       res.end();
       return;
+    }
+    if (req.method === 'GET' && paidRelease && pathname === '/health') {
+      const health = await releaseHealth();
+      return send(res, health, health.ok ? 200 : 503);
     }
     if (req.method === 'GET' && pathname === '/profile') {
       const { listenPort: _listenPort, ...publicProfile } = profile;
@@ -207,7 +308,8 @@ export async function start(directory, config, { web = true, demoWallets = false
           !/^[0-9a-f]{64}$/.test(token) || !timingSafeEqual(Buffer.from(token, 'hex'), mac(object, expires))) {
         return send(res, { error: 'Invalid or expired object link' }, 403);
       }
-      return send(res, readFileSync(join(directory, 'objects', object)), 200, 'application/octet-stream');
+      const bytes = storage ? await storage.read(object) : readFileSync(join(directory, 'objects', object));
+      return send(res, bytes, 200, 'application/octet-stream');
     }
     if (req.method === 'POST' && pathname.startsWith('/api/')) {
       const input = await body(req, ['/api/subscription-publish', '/api/workspace-submit'].includes(pathname) ? 1024 * 1024 : 8192);
@@ -221,7 +323,7 @@ export async function start(directory, config, { web = true, demoWallets = false
       if (pathname === '/api/settle-cypheros') {
         if (!paidRelease) return send(res, { error: 'Fixed Release payments are disabled' }, 404);
         const { orderId, transaction, signature } = input;
-        if (typeof orderId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(orderId) ||
+        if (typeof orderId !== 'string' || !releaseOrderID.test(orderId) ||
             typeof transaction !== 'string' || !/^0x[0-9a-f]{64}$/.test(transaction) ||
             typeof signature !== 'string') return send(res, { error: 'Invalid settlement request' }, 400);
         const order = orders.settlementOrder(orderId);
@@ -230,7 +332,7 @@ export async function start(directory, config, { web = true, demoWallets = false
         const settled = orders.settledGrant(order.id, transaction);
         if (settled) return send(res, settled);
         const attestation = await paymentVerifier(seller, { ...order, ...denomination(payment) }, transaction);
-        const fulfillment = await wrapReleaseOrder(seller, order);
+        const fulfillment = await wrapReleaseOrder(seller, order, { originalOrigin });
         return send(res, await orders.redeemCypherOS(attestation.receipt, attestation.signature, undefined, fulfillment));
       }
       const { resource, wallet, publicKey, action = 'read' } = input;
@@ -241,8 +343,13 @@ export async function start(directory, config, { web = true, demoWallets = false
       const sponsorOrder = sponsorship && typeof action === 'string' && sponsorAction.exec(action);
       const sponsorStatus = sponsorship && action === 'sponsor-status';
       const sponsor = sponsorOrder || sponsorStatus;
+      const releaseOrders = paidRelease && action === 'release-orders';
+      const recoveryID = paidRelease && typeof action === 'string' && action.startsWith('release-recover/') &&
+        action.slice('release-recover/'.length);
+      const recovery = recoveryID && releaseOrderID.test(recoveryID);
       const adminAction = subscriptionAction && action !== 'subscription-status';
-      if (!opaqueID.test(resource) || !address.test(wallet) || (!['read', 'order'].includes(action) && !invitation && !subscriptionAction && !workspaceAction && !sponsor)) {
+      if (!opaqueID.test(resource) || !address.test(wallet) || (!['read', 'order'].includes(action) &&
+          !invitation && !subscriptionAction && !workspaceAction && !sponsor && !releaseOrders && !recovery)) {
         return send(res, { error: 'Access denied / 访问被拒绝' }, 403);
       }
       if (room && (!workspaceAction || resource !== room.resource)) return send(res, { error: 'Access denied' }, 403);
@@ -260,6 +367,7 @@ export async function start(directory, config, { web = true, demoWallets = false
         return send(res, { nonce, expires });
       }
       const route = sponsorOrder ? 'sponsor-order' : sponsorStatus || subscriptionAction || workspaceAction ? action :
+        releaseOrders ? 'release-orders' : recovery ? 'release-recover' :
         operation || (action === 'read' ? 'access' : 'order');
       if (pathname !== '/api/' + route) return send(res, { error: 'Unknown action' }, 404);
       const challenge = challenges.get(input.nonce);
@@ -271,6 +379,16 @@ export async function start(directory, config, { web = true, demoWallets = false
             publicKey !== accounts[wallet]?.publicKey)) return deny();
       if ((await recoverMessageAddress({ message: readMessage(challenge), signature: input.signature })).toLowerCase() !== wallet) {
         return deny();
+      }
+      if (releaseOrders || recovery) {
+        if (resource !== offer.resource) return deny();
+        if (releaseOrders) return send(res, { orders: orders.releaseOrders(wallet) });
+        const settledOrder = orders.settlementOrder(recoveryID, wallet);
+        if (!settledOrder) return deny();
+        const proof = { nonce: challenge.nonce, expires: challenge.expires, signature: input.signature,
+          origin: profile.origin, action };
+        const fulfillment = await wrapReleaseOrder(seller, { ...settledOrder, publicKey, proof }, { action });
+        return send(res, await orders.recoverReleaseKey(settledOrder, publicKey, proof, fulfillment));
       }
       if (sponsorOrder) return send(res, orders.createSponsorship(wallet, resource, sponsorOrder[1]));
       if (sponsorStatus) return send(res, { orders: orders.sponsorships(wallet, resource) });
@@ -301,6 +419,7 @@ export async function start(directory, config, { web = true, demoWallets = false
           if (resource !== offer.resource) return deny();
           return send(res, orders.create(wallet, resource, { publicKey, proof: {
             nonce: challenge.nonce, expires: challenge.expires, signature: input.signature,
+            ...(paidRelease ? { origin: profile.origin } : {}),
           } }));
         }
         if (!resources[resource]?.envelopes[wallet]) return deny();
@@ -343,34 +462,48 @@ export async function start(directory, config, { web = true, demoWallets = false
           orders.hasAccess(wallet, resource, entry.manifest.sha256)))) return deny();
       const { size, sha256, id } = entry.manifest;
       return send(res, { manifest: { size, sha256, url: await link(id) }, payloadUrl: await link(entry.object),
-        signature: entry.signature, envelope });
+        signature: entry.signature, envelope, ...(paidRelease ? { releaseBinding: entry.releaseBinding } : {}) });
     }
     const pageRoute = paidRelease ? '/release/' : sponsorRoute ||
       (room ? '/workspace/' + room.repository : plan ? '/subscription' : ownerRoute || '/');
     if (bundle && req.method === 'GET' && pathname === pageRoute) {
-      return send(res, readFileSync(join(import.meta.dirname, sponsorship ? 'sponsor-page.html' : room ? 'workspace-page.html' :
-        plan ? 'subscription-page.html' : paidProfile ? 'profile-page.html' : paidRelease ? 'fixed-release-page.html' : 'index.html')),
-        200, 'text/html; charset=utf-8');
+      if (paidRelease && webOrigin) res.setHeader('Content-Security-Policy', `frame-ancestors 'self' ${webOrigin}`);
+      const page = readFileSync(join(import.meta.dirname, sponsorship ? 'sponsor-page.html' : room ? 'workspace-page.html' :
+        plan ? 'subscription-page.html' : paidProfile ? 'profile-page.html' : paidRelease ? 'fixed-release-page.html' : 'index.html'),
+      'utf8');
+      if (paidRelease) {
+        const { listenPort: _listenPort, ...publicProfile } = profile;
+        const release = { ...catalog.release, ...paymentAsset(payment), amount: payment.amount };
+        const bootstrap = JSON.stringify({ profile: publicProfile, release })
+          .replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+        const html = page.replace('<script id="suite-v5-bootstrap" type="application/json"></script>',
+          `<script id="suite-v5-bootstrap" type="application/json">${bootstrap}</script>`);
+        return send(res, html, 200, 'text/html; charset=utf-8');
+      }
+      return send(res, page, 200, 'text/html; charset=utf-8');
     }
     if (bundle && req.method === 'GET' && pathname === (paidRelease ? '/release/main.mjs' : '/main.mjs')) {
       return send(res, bundle, 200, 'text/javascript; charset=utf-8');
     }
     return send(res, { error: 'Not found' }, 404);
   };
-  const server = httpServer((req, res) => {
+  const server = listen ? httpServer((req, res) => {
     handle(req, res).catch((error) => {
       if (!res.headersSent) send(res, { error: error.message }, 400);
       else res.destroy();
     });
-  });
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(listenPort, '127.0.0.1', resolve);
-  });
-  return { orders,
+  }) : null;
+  if (server) {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(listenPort, '127.0.0.1', resolve);
+    });
+  }
+  return { orders, origin: profile.origin, handle,
     close: async () => {
-      await new Promise((resolve) => server.close(resolve));
+      if (server) await new Promise((resolve) => server.close(resolve));
 
+      orders.db.exec('PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE');
       orders.db.close();
       workspace?.db.close();
     },

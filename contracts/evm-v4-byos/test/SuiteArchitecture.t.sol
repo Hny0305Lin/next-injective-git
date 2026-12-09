@@ -1434,20 +1434,21 @@ contract SuccessorRefCommitmentTest is SuiteArchitectureTestBase {
         vm.prank(ALICE);
         bytes32 repoId = core.createRepository("validation", "", "main");
         string memory commit = "0123456789abcdef0123456789abcdef01234567";
+        uint96 maxSize = core.MANIFEST_MAX_SIZE();
 
         vm.expectRevert(abi.encodeWithSelector(RepositoryCore.InvalidManifestDigest.selector, bytes32(0)));
         vm.prank(ALICE);
         core.updateRef(repoId, "refs/heads/main", commit, bytes32(0), 778, _locator512(1), 0, bytes32(0), false);
 
-        vm.expectRevert(abi.encodeWithSelector(RepositoryCore.InvalidManifestSize.selector, 0, core.MANIFEST_MAX_SIZE()));
+        vm.expectRevert(abi.encodeWithSelector(RepositoryCore.InvalidManifestSize.selector, 0, maxSize));
         vm.prank(ALICE);
         core.updateRef(repoId, "refs/heads/main", commit, _digest(1), 0, _locator512(1), 0, bytes32(0), false);
 
         vm.expectRevert(
-            abi.encodeWithSelector(RepositoryCore.InvalidManifestSize.selector, core.MANIFEST_MAX_SIZE() + 1, core.MANIFEST_MAX_SIZE())
+            abi.encodeWithSelector(RepositoryCore.InvalidManifestSize.selector, maxSize + 1, maxSize)
         );
         vm.prank(ALICE);
-        core.updateRef(repoId, "refs/heads/main", commit, _digest(1), core.MANIFEST_MAX_SIZE() + 1, _locator512(1), 0, bytes32(0), false);
+        core.updateRef(repoId, "refs/heads/main", commit, _digest(1), maxSize + 1, _locator512(1), 0, bytes32(0), false);
 
         vm.expectRevert(abi.encodeWithSelector(RepositoryCore.InvalidBootstrapLocator.selector, "http://insecure.example.com/m.json"));
         vm.prank(ALICE);
