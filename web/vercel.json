@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
-  "installCommand": "npm ci",
+  "installCommand": "npm ci && npm ci --prefix ../contracts/evm-v5-cypheros/web",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
@@ -10,9 +10,10 @@
     }
   },
   "rewrites": [
-    { "source": "/suite-v5-release/proof/:name", "destination": "/api/suite-v5?path=/proof/:name" },
+    { "source": "/suite-v5-release/proof/:name(deposit|anon_enc_nullifier).:ext(wasm|zkey)", "destination": "https://suite-v5.igit.xyz/release/proof/:name.:ext" },
+    { "source": "/suite-v5-release", "destination": "/suite-v5-release/index.html" },
     { "source": "/api/suite-v5/:path*", "destination": "/api/suite-v5?path=/:path*" },
-    { "source": "/((?!assets/[^/]+-[A-Za-z0-9_-]{8}[.](?:js|css)$).*)", "destination": "/index.html" }
+    { "source": "/((?!api/|suite-v5-release/|assets/[^/]+-[A-Za-z0-9_-]{8}[.](?:js|css)$).*)", "destination": "/index.html" }
   ],
   "headers": [
     {

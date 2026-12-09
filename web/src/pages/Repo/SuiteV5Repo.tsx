@@ -108,7 +108,7 @@ export default function SuiteV5Repo() {
         const resolved = await readSuiteV5Repository(cfg, directory, owner, repo);
         if (cancelled) return;
         setRepository(resolved);
-        if (!validReleaseOrigin(releaseApiOrigin)) return;
+        if (!resolved.commit || !validReleaseOrigin(releaseApiOrigin)) return;
 
         const [profileResponse, catalogResponse] = await Promise.all([
           fetch(new URL(`${releaseApiBase}/profile`, releaseApiOrigin), { cache: "no-store", credentials: "omit", redirect: "error" }),
@@ -230,7 +230,7 @@ export default function SuiteV5Repo() {
             <iframe
               className="suite-v5-checkout"
               title="固定 Release 购买、解锁和下载"
-              src={`${siteOrigin}/suite-v5-release/`}
+              src={`${siteOrigin}/suite-v5-release/?resource=${release.resource}&digest=${release.digest}`}
               referrerPolicy="origin"
               loading="eager"
             />

@@ -101,7 +101,7 @@ export async function makeProfile(directory, port, content, paymentConfig) {
   return profile.origin + ownerPath(profile.publisher);
 }
 
-export async function makeFixedRelease(directory, publicProfile, metadata, paymentConfig, payload) {
+export async function makeFixedRelease(directory, publicProfile, metadata, paymentConfig, payload, storageOverride) {
   const binding = metadata?.binding;
   if (existsSync(directory)) throw new Error('Destination already exists / 目标已存在');
   if (!Buffer.isBuffer(payload) || payload.length < 1 || payload.length > maxBytes - 28 ||
@@ -143,7 +143,7 @@ export async function makeFixedRelease(directory, publicProfile, metadata, payme
   const verifier = privateKeyToAccount(paymentConfig.issuerKey).address.toLowerCase();
   if (paymentConfig.payment.issuer !== verifier) throw new Error('Incorrect receipt issuer');
   const storage = publicProfile.storage;
-  const writer = storage && (await import('./release-storage.mjs')).releaseStorage(storage, 'WRITER');
+  const writer = storageOverride ?? (storage && (await import('./release-storage.mjs')).releaseStorage(storage, 'WRITER'));
   const profile = { version: 5, origin: origin.origin, webOrigin, listenPort,
     chainId: publicProfile.chainId, directory: publicProfile.directory.toLowerCase(),
     ...(publicProfile.apiBase ? { apiBase: publicProfile.apiBase } : {}),

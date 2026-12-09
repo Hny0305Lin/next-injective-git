@@ -344,6 +344,12 @@ try {
       !/^[A-Za-z0-9._-]{1,100}$/.test(release.filename) || !validAtomicAmount(release.amount)) {
     throw new Error('Suite v5 固定 Release 清单或价格无效');
   }
+  if (profile.apiBase) {
+    const expected = new URLSearchParams(location.search);
+    if (expected.get('resource') !== release.resource || expected.get('digest') !== release.digest) {
+      throw new Error('Release 已变化，请刷新仓库页后重试。');
+    }
+  }
   if (release.binding?.schema !== 1 || release.binding.chainId !== profile.chainId ||
       release.binding.directory?.toLowerCase() !== profile.directory.toLowerCase() ||
       !/^0x[a-f0-9]{64}$/.test(release.binding.repositoryId ?? '') ||

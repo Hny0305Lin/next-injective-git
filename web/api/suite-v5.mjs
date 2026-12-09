@@ -28,8 +28,8 @@ function loadObjectRuntime() {
     keyBytes.fill(0);
   }
   const { accountId, bucket, prefix } = config.storage;
-  const accessKeyId = process.env.IGIT_V5_R2_READER_ID;
-  const secretAccessKey = process.env.IGIT_V5_R2_READER_SECRET;
+  const accessKeyId = process.env.IGIT_V5_R2_AUTHOR_ID || process.env.IGIT_V5_R2_READER_ID;
+  const secretAccessKey = process.env.IGIT_V5_R2_AUTHOR_SECRET || process.env.IGIT_V5_R2_READER_SECRET;
   if (!/^[a-f0-9]{32}$/.test(accountId ?? "") ||
       !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket ?? "") ||
       !/^acceptance\/fixed-release-[a-f0-9]{32}\/suite-v5$/.test(prefix ?? "") ||
@@ -44,7 +44,7 @@ function loadObjectRuntime() {
 function requestPath(request, origin) {
   const incoming = new URL(request.url, origin);
   const rewrittenPath = incoming.searchParams.get("path");
-  if (!rewrittenPath) return incoming.pathname;
+  if (!rewrittenPath) return incoming.pathname.replace(/^\/api\/suite-v5(?=\/|$)/, "");
   return rewrittenPath;
 }
 

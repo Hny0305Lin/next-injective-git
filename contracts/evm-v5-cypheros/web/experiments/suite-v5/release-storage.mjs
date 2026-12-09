@@ -13,8 +13,8 @@ export function releaseStorage(config, role) {
       !/^acceptance\/fixed-release-[a-f0-9]{32}\/suite-v5$/.test(prefix)) {
     throw new Error('Invalid fixed Release R2 configuration');
   }
-  const accessKeyId = process.env['IGIT_V5_R2_' + role + '_ID'];
-  const secretAccessKey = process.env['IGIT_V5_R2_' + role + '_SECRET'];
+  const accessKeyId = process.env.IGIT_V5_R2_AUTHOR_ID || process.env['IGIT_V5_R2_' + role + '_ID'];
+  const secretAccessKey = process.env.IGIT_V5_R2_AUTHOR_SECRET || process.env['IGIT_V5_R2_' + role + '_SECRET'];
   if (!accessKeyId || !secretAccessKey) throw new Error('Missing fixed Release R2 ' + role + ' credentials');
   const client = new AwsClient({ accessKeyId, secretAccessKey, service: 's3', region: 'auto', retries: 0 });
   const objectURL = (id) => new URL('/' + bucket + '/' + prefix + '/' + id, origin);
@@ -67,7 +67,7 @@ export function releaseStorage(config, role) {
       const url = objectURL(id);
       const stored = await client.fetch(url, { ...options, method: 'PUT', body: bytes,
         headers: { 'Content-Type': 'application/octet-stream', 'If-None-Match': '*' } });
-      if (!stored.ok) throw new Error('Fixed Release R2 write failed (HTTP ' + stored.status + ')');
+      if (!stored.ok && stored.status !== 412) throw new Error('Fixed Release R2 write failed (HTTP ' + stored.status + ')');
       const response = await client.fetch(url, options);
       if (!response.ok) throw new Error('Fixed Release R2 readback failed (HTTP ' + response.status + ')');
       const readback = await describe(await response.arrayBuffer());

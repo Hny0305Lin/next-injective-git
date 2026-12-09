@@ -22457,8 +22457,8 @@ function releaseStorage(config, role) {
   if (!/^https:\/\/[a-f0-9]{32}\.r2\.cloudflarestorage\.com$/.test(origin) || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket) || !/^acceptance\/fixed-release-[a-f0-9]{32}\/suite-v5$/.test(prefix)) {
     throw new Error("Invalid fixed Release R2 configuration");
   }
-  const accessKeyId = process.env["IGIT_V5_R2_" + role + "_ID"];
-  const secretAccessKey = process.env["IGIT_V5_R2_" + role + "_SECRET"];
+  const accessKeyId = process.env.IGIT_V5_R2_AUTHOR_ID || process.env["IGIT_V5_R2_" + role + "_ID"];
+  const secretAccessKey = process.env.IGIT_V5_R2_AUTHOR_SECRET || process.env["IGIT_V5_R2_" + role + "_SECRET"];
   if (!accessKeyId || !secretAccessKey) throw new Error("Missing fixed Release R2 " + role + " credentials");
   const client = new AwsClient({ accessKeyId, secretAccessKey, service: "s3", region: "auto", retries: 0 });
   const objectURL = (id2) => new URL("/" + bucket + "/" + prefix + "/" + id2, origin);
@@ -22519,7 +22519,7 @@ function releaseStorage(config, role) {
         body: bytes,
         headers: { "Content-Type": "application/octet-stream", "If-None-Match": "*" }
       });
-      if (!stored.ok) throw new Error("Fixed Release R2 write failed (HTTP " + stored.status + ")");
+      if (!stored.ok && stored.status !== 412) throw new Error("Fixed Release R2 write failed (HTTP " + stored.status + ")");
       const response = await client.fetch(url, options);
       if (!response.ok) throw new Error("Fixed Release R2 readback failed (HTTP " + response.status + ")");
       const readback = await describe(await response.arrayBuffer());
@@ -24429,6 +24429,12 @@ async function start(directory, config, {
     }
   };
 }
+
+// server/suite-v5-service-entry.mjs
+init_reader();
+init_release_storage();
 export {
+  contextFor,
+  releaseStorage,
   start
 };
