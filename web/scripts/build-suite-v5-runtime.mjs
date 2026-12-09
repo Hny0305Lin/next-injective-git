@@ -15,6 +15,7 @@ const result = await build({
   entryPoints: [entry],
   outfile: output,
   bundle: true,
+  external: ["esbuild"],
   platform: "node",
   format: "esm",
   target: "node24",

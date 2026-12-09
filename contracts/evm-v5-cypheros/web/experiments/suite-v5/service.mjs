@@ -3,7 +3,6 @@ import { createServer as httpServer } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
-import { build } from 'esbuild';
 import { createPublicClient, http, recoverMessageAddress, verifyMessage } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { decode, encode, hash, keyAlgorithm, publisherMessage, readMessage } from './reader.mjs';
@@ -211,7 +210,7 @@ export async function start(directory, config, { web = true, demoWallets = false
   const inviteChange = orders.db.prepare('SELECT granted FROM invite_changes WHERE wallet = ? AND resource = ?');
   const hasInvite = (wallet, resource) =>
     inviteChange.get(wallet, resource)?.granted ?? invites.has(wallet + '/' + resource);
-  const bundle = web ? (await build({
+  const bundle = web ? (await (await import('esbuild')).build({
     absWorkingDir: import.meta.dirname, entryPoints: [sponsorship ? 'sponsor-page.mjs' : room ? 'workspace-page.mjs' :
       plan ? 'subscription-page.mjs' : paidProfile ? 'profile-page.mjs' : paidRelease ? 'release-page.mjs' : 'main.mjs'], platform: 'browser', format: 'esm',
     bundle: true, write: false, minify: true, logLevel: 'silent',

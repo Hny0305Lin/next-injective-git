@@ -221,9 +221,12 @@ async function handleAttempt(request, response, currentRuntime, path, bodyBytes)
 }
 
 export default async function handler(request, response) {
+  let stage = "configuration";
   try {
     const currentRuntime = loadRuntime();
+    stage = "release-objects";
     await uploadFixedReleaseObjects(currentRuntime);
+    stage = "order-state";
     const path = requestPath(request, currentRuntime.origin);
     const bodyBytes = request.method === "GET" ? Buffer.alloc(0) : await loadRequestBody(request);
 
@@ -235,7 +238,8 @@ export default async function handler(request, response) {
     response.setHeader("Content-Type", "application/json; charset=utf-8");
     response.setHeader("Cache-Control", "no-store");
     response.end(JSON.stringify({ error: "Suite v5 order state is busy. Retry the same order." }));
-  } catch {
+  } catch (error) {
+    console.error("Suite v5 service failed", { stage, code: error?.code ?? error?.name ?? "Error" });
     response.statusCode = 503;
     response.setHeader("Content-Type", "application/json; charset=utf-8");
     response.setHeader("Cache-Control", "no-store");
