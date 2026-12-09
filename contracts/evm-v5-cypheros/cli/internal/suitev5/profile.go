@@ -64,8 +64,8 @@ func (p Profile) validate() error {
 		return errors.New("invalid isolated Suite v5 profile / Suite v5 隔离配置无效")
 	}
 	if p.WebOrigin == "" {
-		if !loopback(p.Origin) || !loopback(p.RPC) {
-			return errors.New("local Suite v5 requires loopback origins / 本地 Suite v5 需要回环来源")
+		if !loopback(p.Origin) || (!loopback(p.RPC) && !p.loopbackTestnet()) {
+			return errors.New("local Suite v5 requires loopback origins or a private testnet author profile / 本地 Suite v5 需要回环来源或私有测试网作者配置")
 		}
 	} else if p.ChainID != 1439 || !httpsOrigin(p.Origin) || !httpsOrigin(p.WebOrigin) ||
 		p.Origin == p.WebOrigin || !httpsOrigin(p.RPC) || p.ObjectOrigin == "" {
@@ -84,7 +84,12 @@ func httpsOrigin(value string) bool {
 }
 
 func (p Profile) testnetWritesAllowed() bool {
-	return (p.WebOrigin == "" && p.ChainID == 31337) || (p.WebOrigin != "" && p.ChainID == 1439)
+	return (p.WebOrigin == "" && p.ChainID == 31337) ||
+		(p.ChainID == 1439 && (p.WebOrigin != "" || p.loopbackTestnet()))
+}
+
+func (p Profile) loopbackTestnet() bool {
+	return p.ChainID == 1439 && p.WebOrigin == "" && loopback(p.Origin) && httpsOrigin(p.RPC) && httpsOrigin(p.ObjectOrigin)
 }
 
 func Load(directory string) (Settings, error) {
@@ -111,6 +116,9 @@ func Load(directory string) (Settings, error) {
 	s.home = home
 	if err = s.Profile.validate(); err != nil {
 		return s, err
+	}
+	if s.Profile.loopbackTestnet() && s.Storage == nil {
+		return s, errors.New("Suite v5 testnet author requires private cloud storage / Suite v5 测试网作者需要私有云存储")
 	}
 	if directory != "" && s.Directory != directory {
 		return s, errors.New("remote Directory differs from Suite v5 profile / 远程 Directory 与 Suite v5 配置不符")

@@ -49,8 +49,15 @@ func TestPublicProfileAndServiceOrigin(t *testing.T) {
 	if err := profile.validate(); err != nil {
 		t.Fatal(err)
 	}
+	author := Profile{Version: 5, ChainID: 1439, Directory: profile.Directory,
+		RPC: profile.RPC, Origin: "http://127.0.0.1:47394", ObjectOrigin: profile.ObjectOrigin}
+	if err := author.validate(); err != nil || !author.testnetWritesAllowed() {
+		t.Fatalf("private testnet author profile rejected: %v", err)
+	}
 	for _, invalid := range []Profile{
 		{Version: 5, ChainID: 1439, Directory: profile.Directory, RPC: profile.RPC, Origin: profile.Origin},
+		{Version: 5, ChainID: 1439, Directory: profile.Directory, RPC: profile.RPC, Origin: author.Origin},
+		{Version: 5, ChainID: 1439, Directory: profile.Directory, RPC: profile.RPC, Origin: "http://0.0.0.0:47394", ObjectOrigin: profile.ObjectOrigin},
 		{Version: 5, ChainID: 1, Directory: profile.Directory, RPC: profile.RPC, Origin: profile.Origin,
 			WebOrigin: profile.WebOrigin, ObjectOrigin: profile.ObjectOrigin},
 		{Version: 5, ChainID: 1439, Directory: profile.Directory, RPC: profile.RPC, Origin: profile.Origin,

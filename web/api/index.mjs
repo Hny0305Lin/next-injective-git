@@ -239,7 +239,12 @@ export default async function handler(request, response) {
     response.setHeader("Cache-Control", "no-store");
     response.end(JSON.stringify({ error: "Suite v5 order state is busy. Retry the same order." }));
   } catch (error) {
-    console.error("Suite v5 service failed", { stage, code: error?.code ?? error?.name ?? "Error" });
+    console.error("Suite v5 service failed", {
+      stage,
+      code: error?.code ?? error?.name ?? "Error",
+      message: typeof error?.message === "string" ? error.message.slice(0, 240) : "unknown error",
+      status: Number.isInteger(error?.status) ? error.status : undefined,
+    });
     response.statusCode = 503;
     response.setHeader("Content-Type", "application/json; charset=utf-8");
     response.setHeader("Cache-Control", "no-store");

@@ -25,7 +25,7 @@ function setBusy(value) {
   buttons.forEach(button => button.disabled = value);
   el('order').disabled ||= !identity;
   el('settle').disabled ||= !order || Boolean(order.grantId) || !identity || !el('transaction').value.trim();
-  el('read').disabled ||= !identity;
+  el('read').disabled ||= !identity || !order?.grantId;
   el('list-recovery').disabled ||= !identity;
   el('recover-key').disabled ||= !identity || !recoveryWallet || !el('recovery-order').value ||
     (!el('recovery-payment').hidden && !el('recovery-transaction').value.trim());

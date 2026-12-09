@@ -27,6 +27,15 @@ func TestProtectFileSatisfiesPlatformPolicy(t *testing.T) {
 	if err := ValidateFile(path); err != nil {
 		t.Fatal(err)
 	}
+	if err := ProtectDirectory(directory); err != nil {
+		t.Fatalf("protect an already protected directory: %v", err)
+	}
+	if err := ProtectFile(path); err != nil {
+		t.Fatalf("protect an already protected file: %v", err)
+	}
+	if err := ValidateFile(path); err != nil {
+		t.Fatalf("repeat protection changed the file policy: %v", err)
+	}
 }
 
 func TestWriteFilePublishesProtectedDataWithoutFollowingExistingHardLink(t *testing.T) {

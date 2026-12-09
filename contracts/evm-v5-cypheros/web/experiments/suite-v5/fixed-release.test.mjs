@@ -188,6 +188,8 @@ test('fixed Release order, buyer-signed CypherOS verification, envelope delivery
   await page.locator('#order').click();
   assert.equal((await (await browserOrder).json()).id, order.id);
   assert.equal(await page.locator('#transaction').isVisible(), true);
+  assert.equal(await page.locator('#read').isDisabled(), true,
+    'a pending order cannot request the paid Release envelope');
   const baseCORS = { 'Access-Control-Allow-Origin': profile.origin };
   const rpcURL = 'https://testnet.sentry.chain.json-rpc.injective.network/';
   const indexURL = '**/v1/commitments?**';

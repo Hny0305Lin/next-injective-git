@@ -12,22 +12,22 @@ import (
 // ProtectFile gives only the current user and LocalSystem full access and
 // disables inherited permissions.
 func ProtectFile(path string) error {
-	if err := validateObjectType(path, false); err != nil {
-		return err
-	}
-	return protect(path, windows.NO_INHERITANCE)
+	return protect(path, false, windows.NO_INHERITANCE)
 }
 
 // ProtectDirectory applies the same principals and lets child objects inherit
 // the protected directory policy.
 func ProtectDirectory(path string) error {
-	if err := validateObjectType(path, true); err != nil {
-		return err
-	}
-	return protect(path, windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT)
+	return protect(path, true, windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT)
 }
 
-func protect(path string, inheritance uint32) error {
+func protect(path string, directory bool, inheritance uint32) error {
+	if err := validateObjectType(path, directory); err != nil {
+		return err
+	}
+	if validate(path, directory) == nil {
+		return nil
+	}
 	user, system, err := allowedSIDs()
 	if err != nil {
 		return err
@@ -53,11 +53,29 @@ func protect(path string, inheritance uint32) error {
 	if err != nil {
 		return fmt.Errorf("build sensitive-file DACL: %w", err)
 	}
+	securityInformation := windows.SECURITY_INFORMATION(windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION)
+	descriptor, err := windows.GetNamedSecurityInfo(
+		path,
+		windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION,
+	)
+	if err != nil {
+		return fmt.Errorf("read sensitive-file owner before protection: %w", err)
+	}
+	owner, _, err := descriptor.Owner()
+	if err != nil {
+		return fmt.Errorf("read sensitive-file owner before protection: %w", err)
+	}
+	var newOwner *windows.SID
+	if owner == nil || (!owner.Equals(user) && !owner.Equals(system)) {
+		securityInformation |= windows.OWNER_SECURITY_INFORMATION
+		newOwner = user
+	}
 	if err := windows.SetNamedSecurityInfo(
 		path,
 		windows.SE_FILE_OBJECT,
-		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
-		user,
+		securityInformation,
+		newOwner,
 		nil,
 		acl,
 		nil,
