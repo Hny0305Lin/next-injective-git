@@ -139,6 +139,7 @@ test('fixed Release order, buyer-signed CypherOS verification, envelope delivery
   assert.equal(order.digest, config.offer.digest);
   assert.equal(order.publicKey, identity.publicKey);
   assert.equal(order.amount, paymentConfig.payment.amount);
+  assert.equal(order.receipt, undefined);
   const malformedWallet = { ...buyer, signMessage: async () =>
     '0x' + '11'.repeat(32) + '11'.repeat(32) + '1b' };
   await assert.rejects(authorize(profile, malformedWallet, identity, resource, 'order'),
@@ -291,14 +292,19 @@ test('fixed Release order, buyer-signed CypherOS verification, envelope delivery
   try {
     grant = await (await browserGrant).json();
     assert.ok(grant.grantId);
+    assert.deepEqual(grant.receipt, { transaction, block: '100', blockHash });
   } catch (error) {
     throw new Error(await page.locator('#status').textContent(), { cause: error });
   }
   assert.deepEqual(readFileSync(await (await recovered).path()), payload);
+  assert.equal(await page.locator('#receipt-order').innerText(), order.id);
+  assert.equal(await page.locator('#receipt-transaction').innerText(), transaction);
+  assert.equal(await page.locator('#receipt-block').innerText(), '100');
   assert.equal(relayed, 0);
   assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).transaction, journalKey), transaction);
   await assert.rejects(openResource(profile, other, identity, resource), /Access denied/);
   await assert.rejects(openResource(profile, buyer, wrongKey, resource), /Access denied/);
+  await assert.rejects(submit(transaction, invalidSignature), /signature is invalid/);
 
   await service.close();
   service = await start(serviceDirectory, config, { paymentVerifier: (seller, order, hash) => {
@@ -313,6 +319,9 @@ test('fixed Release order, buyer-signed CypherOS verification, envelope delivery
   const download = page.waitForEvent('download');
   await page.locator('#checkout').click();
   assert.deepEqual(readFileSync(await (await download).path()), payload);
+  assert.equal(await page.locator('#receipt-order').innerText(), order.id);
+  assert.equal(await page.locator('#receipt-transaction').innerText(), transaction);
+  assert.equal(await page.locator('#receipt-block').innerText(), '100');
 
   await assert.rejects(authorize(profile, other, wrongKey, resource, 'release-recover/' + otherOrder.id), /Access denied/);
   await assert.rejects(authorize(profile, other, wrongKey, resource, 'release-recover/' + order.id), /Access denied/);

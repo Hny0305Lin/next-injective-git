@@ -52,6 +52,11 @@ function showOrder(value) {
   el('transaction').value = '';
   el('payment-details').hidden = !value || Boolean(value.grantId);
   el('checkout').textContent = value?.grantId ? '读取并下载' : value ? '继续结账' : '付款并解锁';
+  const receipt = value?.grantId ? value.receipt : undefined;
+  el('receipt-order').textContent = receipt ? value.id : '';
+  el('receipt-transaction').textContent = receipt?.transaction ?? '';
+  el('receipt-block').textContent = receipt?.block ?? '';
+  el('payment-receipt').hidden = !receipt;
   if (!value) return;
   el('recipient').textContent = 'CypherOS 私密收款地址 ' + value.recipient;
   el('order-id').textContent = '订单 ' + value.id;
@@ -456,13 +461,13 @@ try {
       el('recovery-payment').hidden = true;
     }
     status.textContent = '请签名确认更换此订单的读取密钥。';
-    const { orderId, grantId } = await authorize(profile, wallet, identity, release.resource, 'release-recover/' + id);
+    const { orderId, grantId, receipt } = await authorize(profile, wallet, identity, release.resource, 'release-recover/' + id);
     await wallet.verifyAccount();
     check();
     if (orderId !== id || !grantId) throw new Error('授权服务返回的订单与换钥请求不匹配');
     clearRecovery();
     clearDownload();
-    showOrder({ id, grantId, buyer: wallet.address.toLowerCase() });
+    showOrder({ id, grantId, receipt, buyer: wallet.address.toLowerCase() });
     status.textContent = '读取密钥已更换。请备份新密钥，再签名读取已购 Release。';
   });
   el('order').onclick = operation(async (check) => {

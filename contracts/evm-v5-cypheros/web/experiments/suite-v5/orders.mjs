@@ -78,17 +78,16 @@ export class Orders {
         return { ...this.insert(this.orderFields(buyer, resource)), ...details };
       }
       const existing = this.db.prepare([
-        'SELECT orders.*, profile_order_keys.proof, redemptions.grantId',
+        'SELECT orders.*, profile_order_keys.proof',
         'FROM orders JOIN profile_order_keys ON profile_order_keys.orderId = orders.id',
-        'LEFT JOIN redemptions ON redemptions.orderId = orders.id',
         'WHERE buyer = ? AND resource = ? AND digest = ? AND publicKey = ?',
         this.subscription ? 'AND orders.id NOT IN (SELECT orderId FROM redemptions)' : '',
         'LIMIT 1',
       ].join(' ')).get(buyer, resource, this.offer.digest, reader.publicKey);
       if (existing) {
-        const { proof, grantId, ...order } = existing;
+        const { proof, ...order } = existing;
         return { ...order, ...details, publicKey: reader.publicKey, proof: JSON.parse(proof),
-          ...(this.paidRelease && grantId ? { grantId } : {}) };
+          ...(this.paidRelease ? this.settledReleaseGrant(order.id) : {}) };
       }
       const order = this.insert(this.orderFields(buyer, resource));
       this.db.prepare('INSERT INTO profile_order_keys (orderId, publicKey, proof) VALUES (?, ?, ?)')
@@ -175,11 +174,12 @@ export class Orders {
     return { ...order, proof: JSON.parse(order.proof) };
   }
 
-  settledGrant(orderId, transaction) {
+  settledReleaseGrant(orderId, expectedTransaction) {
     const settled = this.db.prepare('SELECT grantId, evidence FROM redemptions WHERE orderId = ?').get(orderId);
     if (!settled) return;
-    if (JSON.parse(settled.evidence).receipt.transaction !== transaction) throw new Error('Order already settled');
-    return { grantId: settled.grantId };
+    const { transaction, block, blockHash } = JSON.parse(settled.evidence).receipt;
+    if (expectedTransaction !== undefined && transaction !== expectedTransaction) throw new Error('Order already settled');
+    return { grantId: settled.grantId, receipt: { transaction, block, blockHash } };
   }
 
   releaseOrders(buyer) {
@@ -190,7 +190,7 @@ export class Orders {
   }
 
   async recoverReleaseKey(order, newKey, proof, fulfillment) {
-    const grant = this.db.prepare('SELECT grantId FROM redemptions WHERE orderId = ?').get(order.id);
+    const grant = this.settledReleaseGrant(order.id);
     if (!grant) throw new Error('Only settled Release orders can recover a reading key');
     if (newKey === order.publicKey) return { orderId: order.id, ...grant };
     const envelope = await this.verifyProfileEnvelope(order, fulfillment, newKey);

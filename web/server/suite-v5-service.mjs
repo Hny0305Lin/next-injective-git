@@ -20364,21 +20364,20 @@ var Orders = class {
         return { ...this.insert(this.orderFields(buyer, resource)), ...details };
       }
       const existing = this.db.prepare([
-        "SELECT orders.*, profile_order_keys.proof, redemptions.grantId",
+        "SELECT orders.*, profile_order_keys.proof",
         "FROM orders JOIN profile_order_keys ON profile_order_keys.orderId = orders.id",
-        "LEFT JOIN redemptions ON redemptions.orderId = orders.id",
         "WHERE buyer = ? AND resource = ? AND digest = ? AND publicKey = ?",
         this.subscription ? "AND orders.id NOT IN (SELECT orderId FROM redemptions)" : "",
         "LIMIT 1"
       ].join(" ")).get(buyer, resource, this.offer.digest, reader.publicKey);
       if (existing) {
-        const { proof, grantId, ...order3 } = existing;
+        const { proof, ...order3 } = existing;
         return {
           ...order3,
           ...details,
           publicKey: reader.publicKey,
           proof: JSON.parse(proof),
-          ...this.paidRelease && grantId ? { grantId } : {}
+          ...this.paidRelease ? this.settledReleaseGrant(order3.id) : {}
         };
       }
       const order2 = this.insert(this.orderFields(buyer, resource));
@@ -20462,18 +20461,19 @@ var Orders = class {
     }
     return { ...order2, proof: JSON.parse(order2.proof) };
   }
-  settledGrant(orderId, transaction) {
+  settledReleaseGrant(orderId, expectedTransaction) {
     const settled = this.db.prepare("SELECT grantId, evidence FROM redemptions WHERE orderId = ?").get(orderId);
     if (!settled) return;
-    if (JSON.parse(settled.evidence).receipt.transaction !== transaction) throw new Error("Order already settled");
-    return { grantId: settled.grantId };
+    const { transaction, block, blockHash } = JSON.parse(settled.evidence).receipt;
+    if (expectedTransaction !== void 0 && transaction !== expectedTransaction) throw new Error("Order already settled");
+    return { grantId: settled.grantId, receipt: { transaction, block, blockHash } };
   }
   releaseOrders(buyer) {
     return this.db.prepare(`SELECT orders.id, grantId FROM orders LEFT JOIN redemptions ON orders.id = redemptions.orderId
       WHERE buyer = ? AND resource = ? AND digest = ? ORDER BY orders.rowid DESC`).all(buyer, this.offer.resource, this.offer.digest).map(({ id: id2, grantId }) => ({ id: id2, status: grantId ? "settled" : "pending" }));
   }
   async recoverReleaseKey(order2, newKey, proof, fulfillment) {
-    const grant = this.db.prepare("SELECT grantId FROM redemptions WHERE orderId = ?").get(order2.id);
+    const grant = this.settledReleaseGrant(order2.id);
     if (!grant) throw new Error("Only settled Release orders can recover a reading key");
     if (newKey === order2.publicKey) return { orderId: order2.id, ...grant };
     const envelope = await this.verifyProfileEnvelope(order2, fulfillment, newKey);
@@ -21729,11 +21729,12 @@ async function start(directory, config, {
         if (typeof orderId !== "string" || !releaseOrderID.test(orderId) || typeof transaction !== "string" || !/^0x[0-9a-f]{64}$/.test(transaction) || typeof signature !== "string") return send(res, { error: "Invalid settlement request" }, 400);
         const order2 = orders.settlementOrder(orderId);
         if ((await recoverMessageAddress({ message: settlementMessage(profile, order2, transaction), signature })).toLowerCase() !== order2.buyer) return send(res, { error: "Settlement wallet signature is invalid" }, 403);
-        const settled = orders.settledGrant(order2.id, transaction);
+        const settled = orders.settledReleaseGrant(order2.id, transaction);
         if (settled) return send(res, settled);
         const attestation = await paymentVerifier(seller, { ...order2, ...denomination(payment) }, transaction);
         const fulfillment = await wrapReleaseOrder(seller, order2, { originalOrigin });
-        return send(res, await orders.redeemCypherOS(attestation.receipt, attestation.signature, void 0, fulfillment));
+        await orders.redeemCypherOS(attestation.receipt, attestation.signature, void 0, fulfillment);
+        return send(res, orders.settledReleaseGrant(order2.id, transaction));
       }
       const { resource, wallet, publicKey, action = "read" } = input;
       const invitation = typeof action === "string" ? /^(invite|revoke)\/(0x[0-9a-f]{40})$/.exec(action) : null;

@@ -329,11 +329,12 @@ export async function start(directory, config, { web = true, demoWallets = false
         const order = orders.settlementOrder(orderId);
         if ((await recoverMessageAddress({ message: settlementMessage(profile, order, transaction), signature }))
             .toLowerCase() !== order.buyer) return send(res, { error: 'Settlement wallet signature is invalid' }, 403);
-        const settled = orders.settledGrant(order.id, transaction);
+        const settled = orders.settledReleaseGrant(order.id, transaction);
         if (settled) return send(res, settled);
         const attestation = await paymentVerifier(seller, { ...order, ...denomination(payment) }, transaction);
         const fulfillment = await wrapReleaseOrder(seller, order, { originalOrigin });
-        return send(res, await orders.redeemCypherOS(attestation.receipt, attestation.signature, undefined, fulfillment));
+        await orders.redeemCypherOS(attestation.receipt, attestation.signature, undefined, fulfillment);
+        return send(res, orders.settledReleaseGrant(order.id, transaction));
       }
       const { resource, wallet, publicKey, action = 'read' } = input;
       const invitation = typeof action === 'string' ? /^(invite|revoke)\/(0x[0-9a-f]{40})$/.exec(action) : null;
