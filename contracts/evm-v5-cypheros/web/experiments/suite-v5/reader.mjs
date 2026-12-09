@@ -54,7 +54,10 @@ export async function post(profileOrOrigin, route, body) {
   });
   if (!response.ok) {
     const result = await response.json().catch(() => ({}));
-    throw Object.assign(new Error(result.error ?? 'Authorization service request failed'), { status: response.status });
+    throw Object.assign(new Error(result.error ?? 'Authorization service request failed'), {
+      status: response.status,
+      ...(typeof result.code === 'string' ? { code: result.code } : {}),
+    });
   }
   return response.json();
 }
@@ -94,13 +97,20 @@ export async function authorize(profile, wallet, identity, resource, action, opt
     throw new Error('Invalid Suite v5 profile or resource ID');
   }
   const request = { resource, wallet: wallet.address.toLowerCase(), publicKey: identity.publicKey, action };
-  const { nonce, expires } = await post(profile, 'challenge', request);
-  if (!/^[0-9a-f]{64}$/.test(nonce) || !Number.isSafeInteger(expires) ||
-      expires <= Date.now() || expires > Date.now() + 65_000) throw new Error('Invalid wallet challenge');
-  const message = readMessage({ ...request, nonce, expires, keyHash: await hash(decode(request.publicKey)), profile });
-  const signature = await wallet.signMessage({ message });
   const route = options.route ?? (action === 'read' ? 'access' : action.split('/')[0]);
-  return post(profile, route, { ...request, nonce, signature, body: options.body });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const { nonce, expires } = await post(profile, 'challenge', request);
+    if (!/^[0-9a-f]{64}$/.test(nonce) || !Number.isSafeInteger(expires) ||
+        expires <= Date.now() || expires > Date.now() + 305_000) throw new Error('Invalid wallet challenge');
+    const message = readMessage({ ...request, nonce, expires, keyHash: await hash(decode(request.publicKey)), profile });
+    const signature = await wallet.signMessage({ message });
+    try {
+      return await post(profile, route, { ...request, nonce, signature, body: options.body });
+    } catch (error) {
+      if (error.code !== 'CHALLENGE_EXPIRED' || attempt > 0) throw error;
+    }
+  }
+  throw new Error('Wallet authorization could not be completed');
 }
 
 export async function openResource(profile, wallet, identity, resource, { publication } = {}) {

@@ -116,11 +116,33 @@ test('fixed Release order, buyer-signed CypherOS verification, envelope delivery
     .then(async (response) => { if (!response.ok) throw new Error((await response.json()).error); }), /Invalid origin/);
   await assert.rejects(openResource(profile, buyer, identity, resource), /Access denied/);
 
-  const order = await authorize(profile, buyer, identity, resource, 'order');
+  let signatureAttempts = 0;
+  const slowBuyer = {
+    ...buyer,
+    signMessage: async ({ message }) => {
+      const signature = await buyer.signMessage({ message });
+      if (signatureAttempts++ === 0) {
+        const nonce = message.split('\n')[7];
+        const challenge = JSON.parse(service.orders.db.prepare('SELECT value FROM release_challenges WHERE nonce = ?')
+          .get(nonce).value);
+        challenge.expires = Date.now() - 1;
+        const expired = service.orders.db.prepare('UPDATE release_challenges SET value = ?, expires = ? WHERE nonce = ?')
+          .run(JSON.stringify(challenge), challenge.expires, nonce);
+        assert.equal(expired.changes, 1, 'the first signing challenge is present in durable order state');
+      }
+      return signature;
+    },
+  };
+  const order = await authorize(profile, slowBuyer, identity, resource, 'order');
+  assert.equal(signatureAttempts, 2, 'an expired wallet challenge is renewed once');
   assert.equal(order.buyer, buyer.address.toLowerCase());
   assert.equal(order.digest, config.offer.digest);
   assert.equal(order.publicKey, identity.publicKey);
   assert.equal(order.amount, paymentConfig.payment.amount);
+  const malformedWallet = { ...buyer, signMessage: async () =>
+    '0x' + '11'.repeat(32) + '11'.repeat(32) + '1b' };
+  await assert.rejects(authorize(profile, malformedWallet, identity, resource, 'order'),
+    error => error.status === 400 && error.code === 'INVALID_SIGNATURE');
   await assert.rejects(openResource(profile, buyer, identity, resource), /Access denied/);
 
   const invalidSignature = await privateKeyToAccount(generatePrivateKey())
@@ -312,7 +334,8 @@ test('fixed Release order, buyer-signed CypherOS verification, envelope delivery
   await page.locator('#recover-key').click();
   const rotated = await rotate;
   assert.deepEqual(await rotated.json(), { orderId: order.id, ...grant });
-  await assert.rejects(post(profile.origin, 'release-recover', rotated.request().postDataJSON()), /Access denied/);
+  await assert.rejects(post(profile.origin, 'release-recover', rotated.request().postDataJSON()),
+    error => error.status === 409 && error.code === 'CHALLENGE_EXPIRED');
   await assert.rejects(openResource(profile, buyer, identity, resource), /Access denied/);
   await assert.rejects(authorize(profile, buyer, identity, resource, 'release-recover/' + order.id), /Use a new reading key/);
   assert.equal(service.orders.db.prepare('SELECT count(*) AS count FROM release_key_recoveries').get().count, 1);

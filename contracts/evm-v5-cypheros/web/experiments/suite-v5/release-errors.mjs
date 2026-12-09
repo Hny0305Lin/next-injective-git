@@ -31,6 +31,13 @@ const steps = {
   'RELEASE-READ': ['获取并解密文件', '如付款已核验，请用原钱包和读取密钥再次下载。'],
 };
 
+const authorizationErrors = new Map([
+  ['CHALLENGE_EXPIRED', '钱包确认超时。请再次点击并及时在钱包中确认签名。'],
+  ['CHALLENGE_MISMATCH', '授权请求与当前 Release 不匹配。请刷新仓库页后重试。'],
+  ['WALLET_SIGNATURE_MISMATCH', '签名账户与当前钱包地址不匹配。请切回原钱包后重试。'],
+  ['INVALID_SIGNATURE', '钱包返回的签名无效。请用原钱包重新确认。'],
+]);
+
 export class ReleaseIssue extends Error {
   constructor(code, message, cause) {
     super(message, { cause });
@@ -57,6 +64,9 @@ export async function releaseStep(code, action) {
     let detail = 'ERROR';
     let reason = '未完成。';
     for (let current = error, depth = 0; current && depth < 8; current = current.cause, depth++) {
+      if (authorizationErrors.has(current.code)) {
+        throw new ReleaseIssue(code + '-' + current.code, authorizationErrors.get(current.code), error);
+      }
       if (current.name === 'ContractFunctionRevertedError') {
         detail = 'REVERT';
         reason = '被链上合约拒绝。';

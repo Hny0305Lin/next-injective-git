@@ -21445,6 +21445,7 @@ init_release_storage();
 var address3 = /^0x[0-9a-f]{40}$/;
 var opaqueID = /^[0-9a-f]{32}$/;
 var nonceTTL = 6e4;
+var releaseNonceTTL = 3e5;
 var linkTTL = 3e4;
 var ChallengeStore = class {
   constructor(db) {
@@ -21759,18 +21760,35 @@ async function start(directory, config, {
         for (const [nonce2, challenge3] of challenges) if (challenge3.expires <= Date.now()) challenges.delete(nonce2);
         if (challenges.size >= 512) return send(res, { error: "Too many active challenges" }, 429);
         const nonce = randomBytes2(32).toString("hex");
-        const expires = Date.now() + nonceTTL;
+        const expires = Date.now() + (paidRelease ? releaseNonceTTL : nonceTTL);
         challenges.set(nonce, { profile, wallet, resource, publicKey, keyHash: await hash3(spki), nonce, expires, action });
         return send(res, { nonce, expires });
       }
       const route = sponsorOrder ? "sponsor-order" : sponsorStatus || subscriptionAction || workspaceAction ? action : releaseOrders ? "release-orders" : recovery ? "release-recover" : operation || (action === "read" ? "access" : "order");
       if (pathname !== "/api/" + route) return send(res, { error: "Unknown action" }, 404);
+      const deny = () => send(res, { error: "Access denied / \u8BBF\u95EE\u88AB\u62D2\u7EDD" }, 403);
+      if (typeof input.nonce !== "string" || !/^[0-9a-f]{64}$/.test(input.nonce)) return deny();
       const challenge2 = challenges.get(input.nonce);
       challenges.delete(input.nonce);
-      const deny = () => send(res, { error: "Access denied / \u8BBF\u95EE\u88AB\u62D2\u7EDD" }, 403);
-      if (!challenge2 || challenge2.expires <= Date.now() || challenge2.wallet !== wallet || challenge2.resource !== resource || challenge2.publicKey !== publicKey || challenge2.action !== action || (!paidProfile && !paidRelease && !plan && !room && !sponsorship || adminAction) && publicKey !== accounts[wallet]?.publicKey) return deny();
-      if ((await recoverMessageAddress({ message: readMessage(challenge2), signature: input.signature })).toLowerCase() !== wallet) {
-        return deny();
+      if (!challenge2 || challenge2.expires <= Date.now()) {
+        if (!paidRelease) return deny();
+        return send(res, { code: "CHALLENGE_EXPIRED", error: "Wallet authorization expired. Request a new signature." }, 409);
+      }
+      if (challenge2.wallet !== wallet || challenge2.resource !== resource || challenge2.publicKey !== publicKey || challenge2.action !== action) {
+        if (!paidRelease) return deny();
+        return send(res, { code: "CHALLENGE_MISMATCH", error: "Wallet authorization does not match this request. Retry from the current Release page." }, 403);
+      }
+      if ((!paidProfile && !paidRelease && !plan && !room && !sponsorship || adminAction) && publicKey !== accounts[wallet]?.publicKey) return deny();
+      let signer;
+      try {
+        signer = (await recoverMessageAddress({ message: readMessage(challenge2), signature: input.signature })).toLowerCase();
+      } catch {
+        if (!paidRelease) return deny();
+        return send(res, { code: "INVALID_SIGNATURE", error: "Wallet returned an invalid signature. Retry with the original wallet." }, 400);
+      }
+      if (signer !== wallet) {
+        if (!paidRelease) return deny();
+        return send(res, { code: "WALLET_SIGNATURE_MISMATCH", error: "The signature does not match the requested wallet. Retry with the original wallet." }, 403);
       }
       if (releaseOrders || recovery) {
         if (resource !== offer.resource) return deny();
