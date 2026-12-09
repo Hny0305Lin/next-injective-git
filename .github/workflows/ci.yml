@@ -392,12 +392,16 @@ jobs:
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: |
+            web/package-lock.json
+            contracts/evm-v5-cypheros/web/package-lock.json
 
       - name: install dependencies
-        run: npm ci
+        run: |
+          npm ci
+          npm ci --prefix ../contracts/evm-v5-cypheros/web
 
       - name: published Web profile release guard
         run: npm run check:release-profile
@@ -439,9 +443,11 @@ jobs:
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: |
+            web/package-lock.json
+            contracts/evm-v5-cypheros/web/package-lock.json
 
       - name: install pinned Vercel CLI
         run: npm install --global --no-save vercel@59.1.4
@@ -554,7 +560,7 @@ jobs:
                   "outputDirectory": None,
                   "rootDirectory": "web",
                   "directoryListing": False,
-                  "nodeVersion": "22.x",
+                  "nodeVersion": "24.x",
               },
           }
           with open(".vercel/project.json", "w", encoding="utf-8") as fh:
