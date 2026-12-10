@@ -231,7 +231,7 @@ html.dark .badge.suite-version-v5 {
   text-align: center;
 }
 
-.suite-v5-checkout-header [data-slot="dialog-close"] {
+.suite-v5-dialog-close {
   position: absolute;
   inset-block-start: 0.375rem;
   inset-inline-end: 0.375rem;

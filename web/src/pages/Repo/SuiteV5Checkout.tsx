@@ -565,7 +565,7 @@ export function SuiteV5Checkout({ profile, release, evmExplorer, evmRpc, renderP
         <DialogHeader className="suite-v5-checkout-header">
           <DialogTitle className="text-lg leading-snug">{chooseWallet ? "选择付款钱包" : "Injective CypherOS Payment System"}</DialogTitle>
           <DialogDescription>Release · 0.1 WINJ</DialogDescription>
-          <DialogClose render={<Button ref={closeButton} variant="ghost" size="icon-sm" aria-label="关闭付款弹窗" />}>×</DialogClose>
+          <DialogClose className="suite-v5-dialog-close" render={<Button ref={closeButton} variant="ghost" size="icon-sm" aria-label="关闭付款弹窗" />}>×</DialogClose>
         </DialogHeader>
         <div className="suite-v5-checkout-body">
           {chooseWallet ? (

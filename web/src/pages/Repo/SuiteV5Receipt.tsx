@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Download, Printer, X } from "lucide-react";
+import { Download, Printer } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import { createPublicClient, formatUnits, http, isHash } from "viem";
+import { createPublicClient, formatUnits, http, isHash, sha256, toBytes } from "viem";
 import "@fontsource-variable/jetbrains-mono";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -10,12 +10,7 @@ import { cssPixelsPerMm, downloadReceiptPdf, receiptA4, receiptA4ContentHeight }
 import "./suite-v5-receipt.css";
 
 const mascot = new URL("../../assets/suite-v5-receipt/igit-mascot.png", import.meta.url).href;
-const memes = [
-  new URL("../../assets/suite-v5-receipt/injminininja-07.png", import.meta.url).href,
-  new URL("../../assets/suite-v5-receipt/injminininja-04.png", import.meta.url).href,
-  new URL("../../assets/suite-v5-receipt/injminininja-11.png", import.meta.url).href,
-  new URL("../../assets/suite-v5-receipt/injminininja-15.png", import.meta.url).href,
-];
+const memeCount = 54n;
 const paperWidths = [80, 58, 30];
 const receiptTime = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "UTC", year: "numeric", month: "2-digit", day: "2-digit",
@@ -206,7 +201,6 @@ export function SuiteV5ReceiptButton({ files, order, amount, rpc, chainId, explo
   const [open, setOpen] = useState(false);
   const [paper, setPaper] = useState("80");
   const [customWidth, setCustomWidth] = useState("50");
-  const [meme, setMeme] = useState(memes[0]);
   const [chainPayment, setChainPayment] = useState<PaymentMetadata | undefined>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -222,6 +216,9 @@ export function SuiteV5ReceiptButton({ files, order, amount, rpc, chainId, explo
   const payment = sampleMetadata ?? chainPayment;
   const sample = sampleMetadata !== undefined;
   const label = sample ? "打印小票（样票）" : "打印小票";
+  const memeHash = sha256(toBytes(`${order.receipt.block}:${order.id.toLowerCase()}`));
+  const memeNumber = (BigInt(memeHash) % memeCount + 1n).toString().padStart(2, "0");
+  const meme = `/injective-ninja/injminininja-${memeNumber}.png`;
 
   useEffect(() => {
     if (!open || !frame.current) return;
@@ -256,7 +253,6 @@ export function SuiteV5ReceiptButton({ files, order, amount, rpc, chainId, explo
     <Dialog open={open} onOpenChange={next => {
       if (busy) return;
       if (next) {
-        setMeme(memes[Math.floor(Math.random() * memes.length)]);
         setChainPayment(undefined);
         setError("");
       }
@@ -268,9 +264,9 @@ export function SuiteV5ReceiptButton({ files, order, amount, rpc, chainId, explo
           <DialogTitle id={titleId}>{label}</DialogTitle>
           <DialogDescription>选择纸张后生成对应尺寸的 PDF。打印时请使用实际大小。</DialogDescription>
         </DialogHeader>
-        <DialogClose disabled={busy} aria-label="关闭小票预览"
-          className={buttonVariants({ variant: "ghost", size: "icon-sm", className: "absolute top-2 right-2" })}>
-          <X aria-hidden />
+        <DialogClose className="suite-v5-dialog-close" disabled={busy}
+          render={<Button variant="ghost" size="icon-sm" aria-label="关闭小票预览" />}>
+          ×
         </DialogClose>
         <div>
           <div className="suite-receipt-controls">

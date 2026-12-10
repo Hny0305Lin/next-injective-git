@@ -426,6 +426,7 @@ test("prints a labeled sample invoice from the locked Suite v5 demo", async ({ p
   await expect(sample.getByText("Sample invoice · Sample file list")).toBeVisible();
   await expect(sample.getByText("Sample order", { exact: true })).toBeVisible();
   await expect(sample.getByText("0.10074 INJ", { exact: true })).toBeVisible();
+  await expect(sample.locator(".suite-receipt-payment img")).toHaveAttribute("src", "/injective-ninja/injminininja-45.png");
   await sample.getByRole("combobox", { name: "纸张", exact: true }).selectOption("a4");
   const exported = page.waitForEvent("download");
   await sample.getByRole("button", { name: "下载 PDF" }).click();
@@ -435,7 +436,9 @@ test("prints a labeled sample invoice from the locked Suite v5 demo", async ({ p
   expect(content).toContain("/MediaBox [0 0 595.275");
   expect(content.split("/Type /Page\n")).toHaveLength(2);
 
-  await sample.getByRole("button", { name: "关闭小票预览" }).click();
+  const closeSample = sample.getByRole("button", { name: "关闭小票预览" });
+  expect(await buttonSize(closeSample)).toEqual({ width: 24, height: 24 });
+  await closeSample.click();
   await expect(locked).toBeVisible();
 });
 
@@ -560,6 +563,8 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   await printReceipt.click();
   const receiptPreview = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "打印小票" }) });
   const paper = receiptPreview.getByRole("combobox", { name: "纸张", exact: true });
+  const receiptMeme = receiptPreview.locator(".suite-receipt-payment img");
+  const expectedMeme = "/injective-ninja/injminininja-07.png";
   await paper.selectOption("30");
   await expect(receiptPreview.getByText("0.00074 INJ", { exact: true })).toBeVisible();
   await expect(receiptPreview.getByText("0.10074 INJ", { exact: true })).toBeVisible();
@@ -576,6 +581,7 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   const exportPdf = receiptPreview.getByRole("button", { name: "下载 PDF" });
   for (const [format, mediaBox] of [["30", "/MediaBox [0 0 85.039"], ["a4", "/MediaBox [0 0 595.275"]]) {
     await paper.selectOption(format);
+    await expect(receiptMeme).toHaveAttribute("src", expectedMeme);
     const exported = page.waitForEvent("download");
     await exportPdf.click();
     const pdf = await exported;
@@ -587,6 +593,9 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   }
   await receiptPreview.getByRole("button", { name: "关闭小票预览" }).click();
   await expect(receiptPreview).toBeHidden();
+  await printReceipt.click();
+  await expect(receiptMeme).toHaveAttribute("src", expectedMeme);
+  await receiptPreview.getByRole("button", { name: "关闭小票预览" }).click();
   await recovery(dialog).click();
   const orderTable = dialog.getByRole("table", { name: "订单信息" });
   await expect(orderTable.getByRole("row", { name: "订单号 " + orderId })).toBeVisible();
@@ -674,6 +683,9 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   requests.length = 0;
   await dialogFor(page).getByRole("button", { name: "重新读取" }).click();
   await expect(downloadLink(dialogFor(page))).toBeVisible();
+  await printReceipt.click();
+  await expect(receiptMeme).toHaveAttribute("src", expectedMeme);
+  await receiptPreview.getByRole("button", { name: "关闭小票预览" }).click();
   await close(dialogFor(page)).click();
   await expect(sidebar.getByRole("button", { name: "docs", exact: true })).toBeVisible();
   expect(requests).toEqual(["challenge", "access"]);
