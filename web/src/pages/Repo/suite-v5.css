@@ -5,11 +5,6 @@
 }
 
 .suite-v5-repo-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.625rem 1rem;
   margin-bottom: 0;
 }
 
@@ -30,7 +25,6 @@
 
 .suite-v5-repo-head h1 a,
 .suite-v5-repo-head h1 span,
-.suite-v5-repo-badge,
 .suite-v5-access-label {
   color: var(--fg-muted);
 }
@@ -39,8 +33,6 @@
   color: var(--fg);
 }
 
-.suite-v5-repo-badge,
-.suite-v5-explorer,
 .suite-v5-access-label {
   display: inline-flex;
   align-items: center;
@@ -48,21 +40,17 @@
   font-size: 0.8125rem;
 }
 
-.suite-v5-repo-badge,
-.suite-v5-explorer {
-  border: 1px solid var(--border);
+.badge.suite-version-v5 {
+  color: #1754a5;
+  border-color: #abcaf3;
+  background: #eaf3ff;
   white-space: nowrap;
 }
 
-.suite-v5-repo-badge {
-  border-radius: 999px;
-  padding: 0.125rem 0.5rem;
-}
-
-.suite-v5-explorer {
-  border-radius: var(--radius);
-  padding: 0.375rem 0.625rem;
-  color: var(--fg);
+html.dark .badge.suite-version-v5 {
+  color: #a5cdff;
+  border-color: #355c8f;
+  background: #18314f;
 }
 
 .suite-v5-tabs {
@@ -117,6 +105,7 @@
 }
 
 .suite-v5-panel-bar code,
+.suite-v5-repo-panel [data-slot="table-cell"],
 .suite-v5-repo-panel [data-slot="table-cell"] code {
   white-space: normal;
   overflow-wrap: anywhere;
@@ -158,6 +147,12 @@
 
 .suite-v5-panel-note {
   border-top: 1px solid var(--border);
+}
+
+.suite-v5-ref-status {
+  margin-top: 0.75rem;
+  color: var(--fg-muted);
+  font-size: 0.875rem;
 }
 
 .suite-v5-panel-note,

@@ -1,7 +1,7 @@
 import { constants, createCipheriv, createHash, createPublicKey, publicEncrypt, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { encodeAbiParameters, keccak256, stringToHex, toFunctionSelector } from "viem";
+import { encodeAbiParameters, encodeEventTopics, keccak256, parseAbiItem, stringToHex, toFunctionSelector, toHex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { fixedReleaseMessage, releaseRepositoryBinding } from "../../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-publication.mjs";
 import { encryptionIdentity } from "../../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-checkout.mjs";
@@ -10,6 +10,7 @@ const origin = "https://www.igit.xyz";
 const directory = "0x227b8a511660244a63a896026644397c081ed26f";
 const owner = "0x4a2bf44cdba86e1c56ed54f2d46e85bd2692dc86";
 const injectiveOwner = "inj1fg4lgnxm4phpc4hd2nedgm59h5nf9hyxkplmd0";
+const explorer = "https://testnet.blockscout.injective.network";
 const core = "0x0000000000000000000000000000000000000002";
 const buyer = "0x0000000000000000000000000000000000000003";
 const otherBuyer = "0x0000000000000000000000000000000000000004";
@@ -17,6 +18,16 @@ const repo = "demo-suitev5";
 const repositoryUrl = "/" + owner + "/" + repo + "?suite=5&directory=" + directory;
 const commit = "a".repeat(40);
 const branchTip = "b".repeat(40);
+const previousCommit = "9".repeat(40);
+const refUpdates = [
+  { name: "refs/heads/main", commit: previousCommit, revision: 1n, block: 0x60 },
+  { name: "refs/heads/main", commit: branchTip, revision: 2n, block: 0x61 },
+  { name: "refs/heads/release-demo", commit, revision: 1n, block: 0x62 },
+  { name: "refs/tags/v1.0", commit, revision: 1n, block: 0x63 },
+];
+const refUpdated = parseAbiItem(
+  "event RefUpdated(bytes32 indexed repository, string refName, (bytes20 commit, bytes32 manifestDigest, uint64 manifestSize, uint64 revision) refState, address indexed updater)",
+);
 const resource = "c".repeat(32);
 const publisher = privateKeyToAccount(generatePrivateKey());
 const orderId = "00000000-0000-4000-8000-000000000005";
@@ -97,9 +108,34 @@ function publication(resourceId = resource, tampered = false) {
 
 async function mockRepository(page: Page, release: () => ReturnType<typeof publication>) {
   const encode = (types: string[], values: unknown[]) => encodeAbiParameters(types.map(type => ({ type })), values);
+  const topics = encodeEventTopics({ abi: [refUpdated], args: { repository: baseBinding.repositoryId, updater: owner } });
+  await page.route(explorer + "/api?**", (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get("address")?.toLowerCase()).toBe(core);
+    expect(query.get("topic1")).toBe(baseBinding.repositoryId);
+    expect(query.get("topic0")).toBe(topics[0]);
+    return route.fulfill({ json: { status: "1", result: refUpdates.map(({ block }) => ({ blockNumber: toHex(block) })) }, headers: apiHeaders });
+  });
   await page.route("https://k8s.testnet.json-rpc.injective.network/**", async (route) => {
     if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: apiHeaders });
     const { method, id, params } = route.request().postDataJSON();
+    const { catalog, manifest } = release();
+    const manifestDigest = "0x" + catalog.digest;
+    const manifestSize = BigInt(manifest.size);
+    if (method === "eth_getLogs") {
+      const filter = params[0];
+      expect(filter.address.toLowerCase()).toBe(core);
+      expect(filter.topics).toEqual(topics);
+      expect(filter.toBlock).toBe(filter.fromBlock);
+      const result = refUpdates.filter(({ block }) => toHex(block) === filter.fromBlock).map(update => ({
+        address: core, blockHash: "0x" + "1".repeat(64), blockNumber: toHex(update.block), logIndex: "0x0",
+        transactionIndex: "0x0", transactionHash: toHex(update.block, { size: 32 }), removed: false, topics,
+        data: encodeAbiParameters(refUpdated.inputs.filter(input => !input.indexed), [
+          update.name, { commit: `0x${update.commit}`, manifestDigest: `0x${catalog.digest}`, manifestSize, revision: update.revision },
+        ]),
+      }));
+      return route.fulfill({ json: { jsonrpc: "2.0", id, result }, headers: apiHeaders });
+    }
     const calls = new Map([
       ["suiteVersion()", encode(["uint64"], [5n])],
       ["state()", encode(["uint8"], [1])],
@@ -109,12 +145,16 @@ async function mockRepository(page: Page, release: () => ReturnType<typeof publi
       ["moduleId()", encode(["bytes32"], [keccak256(stringToHex("igit.module.repository-core"))])],
       ["suiteDirectory()", encode(["address"], [directory])],
       ["repositories(bytes32)", encode(["address", "string", "string", "bool"], [owner, repo, "main", false])],
-      ["refs(bytes32,bytes32)", encode(["bytes20", "bytes32", "uint64", "uint64"],
-        ["0x" + branchTip, "0x" + release().catalog.digest, BigInt(release().manifest.size), 1n])],
     ].map(([fn, output]) => [toFunctionSelector(fn), output]));
-    const result = method === "eth_call" ? calls.get(params[0].data.slice(0, 10)) : ({
+    let result = method === "eth_call" ? calls.get(params[0].data.slice(0, 10)) : ({
       eth_chainId: "0x59f", eth_blockNumber: "0x100", eth_getCode: "0x1234", eth_getBalance: "0x0",
     } as Record<string, string>)[method];
+    if (method === "eth_call" && params[0].data.startsWith(toFunctionSelector("refs(bytes32,bytes32)"))) {
+      const ref = refUpdates.findLast(({ name }) => params[0].data.endsWith(keccak256(stringToHex(name)).slice(2)));
+      result = encode(["bytes20", "bytes32", "uint64", "uint64"], [
+        ref ? "0x" + ref.commit : "0x" + "0".repeat(40), manifestDigest, manifestSize, ref?.revision ?? 0n,
+      ]);
+    }
     await route.fulfill({ json: { jsonrpc: "2.0", id, result }, headers: apiHeaders });
   });
   await page.route(origin + "/api/suite-v5/*", async (route) => {
@@ -326,12 +366,26 @@ test("opens the Suite v5 demo with both the short path and the suite-only URL", 
   const release = publication();
   await mockRepository(page, () => release);
 
-  for (const path of ["/v5/demo", `/${injectiveOwner}/${repo}?suite=5`]) {
+  for (const path of ["/v5/demo?tab=code", `/${injectiveOwner}/${repo}?suite=5`]) {
     await page.goto(path);
     await expect(page).toHaveURL(new URL(path, page.url()).href);
     const heading = page.getByRole("heading", { level: 1 });
     await expect(heading).toContainText(repo);
     await expect(heading.getByRole("link", { name: injectiveOwner })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Directory", exact: true })).toHaveCount(0);
+    const badge = page.getByText("Suite v5", { exact: true });
+    await expect(badge).toHaveClass("badge suite-version suite-version-v5");
+    expect(await badge.evaluate((element) => {
+      const v4 = document.createElement("span");
+      v4.className = "badge suite-version";
+      v4.textContent = "Suite v4";
+      element.after(v4);
+      const styles = [getComputedStyle(element), getComputedStyle(v4)];
+      const equalSize = styles.every(style => style.fontSize === styles[0].fontSize &&
+        style.padding === styles[0].padding && style.height === styles[0].height);
+      v4.remove();
+      return equalSize;
+    })).toBe(true);
     await expect(purchaseTrigger(page)).toBeVisible();
     await expect(repoTab(page, "Code")).toHaveAttribute("aria-current", "page");
     for (const name of ["Commits", "Refs", "Release"]) {
@@ -345,7 +399,9 @@ test("opens the Suite v5 demo with both the short path and the suite-only URL", 
       await expect(page.getByText(commit, { exact: true })).toHaveCount(0);
     }
     await repoTab(page, "Code").click();
-    await expect(page).toHaveURL(new URL(path, page.url()).href);
+    const codeUrl = new URL(path, page.url());
+    codeUrl.searchParams.delete("tab");
+    await expect(page).toHaveURL(codeUrl.href);
     await expect(page.getByRole("button", { name: "docs", exact: true })).toHaveCount(0);
   }
 });
@@ -474,7 +530,6 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   const receiptTable = dialog.getByRole("table", { name: "链上回执" });
   const transactionLink = receiptTable.getByRole("link", { name: originalTransaction, exact: true });
   const blockLink = receiptTable.getByRole("link", { name: "256", exact: true });
-  const explorer = "https://testnet.blockscout.injective.network";
   await expect(transactionLink).toHaveAttribute("href", `${explorer}/tx/${originalTransaction}`);
   await expect(blockLink).toHaveAttribute("href", `${explorer}/block/256`);
   for (const link of [transactionLink, blockLink]) {
@@ -496,16 +551,39 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   await expect(redownloadLink(page).locator("svg")).toHaveCount(0);
   expect(await buttonSize(redownloadLink(page))).toEqual(await buttonSize(paymentDetails(page)));
   const walletRequests = await page.evaluate(() => (window as any).checkoutFixture.requests);
-  await page.getByRole("button", { name: "docs", exact: true }).click();
-  await page.getByRole("button", { name: files[0].path.slice("docs/".length), exact: true }).click();
-  await expect(page.getByLabel("File contents")).toHaveText(files[0].bytes.toString().trim());
+  const sidebar = page.getByRole("complementary", { name: "File navigation" });
+  const preview = page.getByRole("region", { name: "Code preview" });
+  const branch = sidebar.getByRole("combobox", { name: "Branch or tag" });
+  await expect(branch).toContainText("Fixed Release");
+  expect((await sidebar.boundingBox())!.x).toBeLessThan((await preview.boundingBox())!.x);
+  await branch.click();
+  await page.getByRole("option", { name: "main", exact: true }).click();
+  await expect(preview).toContainText(branchTip);
+  await expect(sidebar.getByRole("button", { name: "docs", exact: true })).toHaveCount(0);
+  await preview.getByRole("button", { name: "View Release files" }).click();
+  await branch.click();
+  await page.getByRole("option", { name: "release-demo", exact: true }).click();
+  await expect(branch).toContainText("release-demo");
+  await branch.click();
+  await page.getByRole("option", { name: "v1.0", exact: true }).click();
+  await expect(preview.getByRole("table", { name: "Release files" })).toBeVisible();
+  await sidebar.getByRole("button", { name: "Expand docs", exact: true }).click();
+  const file = sidebar.getByRole("button", { name: files[0].path.slice("docs/".length), exact: true });
+  await file.click();
+  await expect(file).toHaveAttribute("aria-current", "page");
+  await expect(preview.getByLabel("File contents")).toHaveText(files[0].bytes.toString().trim());
   await repoTab(page, "Commits").click();
-  await expect(page.getByRole("table", { name: "Release commit" })).toContainText(commit);
+  const commits = page.getByRole("table", { name: "Published commits" });
+  for (const sha of [commit, previousCommit, branchTip]) await expect(commits).toContainText(sha);
   await repoTab(page, "Refs").click();
-  await expect(page.getByRole("table", { name: "Default branch" })).toContainText("refs/heads/main");
-  await expect(page.getByRole("table", { name: "Default branch" })).toContainText(branchTip);
+  const refs = page.getByRole("table", { name: "Repository refs" });
+  await expect(refs.getByRole("row", { name: /refs\/heads\/main/ })).toContainText(branchTip);
+  await expect(refs.getByRole("row", { name: /refs\/heads\/release-demo/ })).toContainText(commit);
+  await expect(refs.getByRole("row", { name: /refs\/tags\/v1\.0/ })).toContainText(commit);
   await repoTab(page, "Release").click();
   await expect(page.getByRole("region", { name: "Fixture Release" })).toContainText("fixture.tar");
+  await repoTab(page, "Code").click();
+  await expect(preview.getByLabel("File contents")).toHaveText(files[0].bytes.toString().trim());
   const expectRedownload = async (link: Locator) => {
     const result = page.waitForEvent("download");
     await link.click();
@@ -531,7 +609,7 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   await dialogFor(page).getByRole("button", { name: "重新读取" }).click();
   await expect(downloadLink(dialogFor(page))).toBeVisible();
   await close(dialogFor(page)).click();
-  await expect(page.getByRole("button", { name: "docs", exact: true })).toBeVisible();
+  await expect(sidebar.getByRole("button", { name: "docs", exact: true })).toBeVisible();
   expect(requests).toEqual(["challenge", "access"]);
   expect(await page.evaluate(() => (window as any).fixturePayments)).toBeUndefined();
   expect(await page.evaluate(() => (window as any).checkoutFixture.requests)).not.toContain("eth_sendTransaction");
@@ -620,9 +698,12 @@ test.describe("mobile checkout", () => {
     await expect(dialog).toBeHidden();
     await expect(redownloadLink(page)).toBeVisible();
     expect(await buttonSize(redownloadLink(page))).toEqual(await buttonSize(paymentDetails(page)));
-    await page.getByRole("button", { name: "docs", exact: true }).tap();
-    await page.getByRole("button", { name: files[0].path.slice("docs/".length), exact: true }).tap();
-    await expect(page.getByLabel("File contents")).toHaveText(files[0].bytes.toString().trim());
+    const sidebar = page.getByRole("complementary", { name: "File navigation" });
+    const preview = page.getByRole("region", { name: "Code preview" });
+    expect((await sidebar.boundingBox())!.y).toBeLessThan((await preview.boundingBox())!.y);
+    await preview.getByRole("button", { name: "docs", exact: true }).tap();
+    await sidebar.getByRole("button", { name: files[0].path.slice("docs/".length), exact: true }).tap();
+    await expect(preview.getByLabel("File contents")).toHaveText(files[0].bytes.toString().trim());
     expect(await page.locator(".suite-v5-page").evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
     await paymentDetails(page).click();
     await expect(redownloadLink(dialog)).toBeVisible();
@@ -668,6 +749,12 @@ test.describe("mobile checkout", () => {
     await expect(dialog.getByRole("button", { name: "生成读取密钥" })).toBeEnabled();
     await close(dialog).tap();
     await expect(page.getByRole("heading", { name: "Release locked" })).toBeVisible();
+    await expect(sidebar).toHaveCount(0);
+    for (const tab of ["Commits", "Refs"]) {
+      await repoTab(page, tab).tap();
+      await expect(page.getByRole("heading", { name: "Release locked" })).toBeVisible();
+      await expect(page.getByRole("table")).toHaveCount(0);
+    }
     await page.evaluate((buyer) => (window as any).checkoutFixture.setAccount(buyer), buyer);
     await readTrigger(page).click();
     await expect(dialog.getByRole("button", { name: "重新读取" })).toBeEnabled();

@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { BookOpen, ExternalLink, FileCode2, GitBranch, GitCommit, LockKeyhole, Tag } from "lucide-react";
+import { BookOpen, FileCode2, GitBranch, GitCommit, LockKeyhole, Tag } from "lucide-react";
 import { Markdown } from "@/components/Markdown";
+import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { loadConfig, networkProfile } from "../../lib/profile";
-import { readSuiteV5Repository, type SuiteV5Repository } from "../../lib/suite-v5";
+import { loadConfig, networkProfile, type AppConfig } from "../../lib/profile";
+import { readSuiteV5Refs, readSuiteV5Repository, suiteV5DefaultRef, type SuiteV5Repository } from "../../lib/suite-v5";
 import { toInjectiveAddress } from "../../lib/address";
 import { formatError } from "../../lib/errors";
 import { SuiteV5Checkout, type VerifiedReleaseArchive } from "./SuiteV5Checkout";
@@ -39,6 +40,7 @@ const tabs = [
   { id: "refs", label: "Refs", icon: GitBranch },
   { id: "release", label: "Release", icon: Tag },
 ] as const;
+type RepoTab = (typeof tabs)[number]["id"];
 
 function validReleaseOrigin(value: string): boolean {
   try {
@@ -57,49 +59,85 @@ function matchesBinding(binding: ReleaseRepositoryBinding, repository: SuiteV5Re
     binding.repositoryName === repository.name;
 }
 
-function SuiteV5GitView({ tab, repository, archive, hasRelease, paid }: {
-  tab: Exclude<(typeof tabs)[number]["id"], "release">;
+function SuiteV5GitView({ tab, cfg, explorer, repository, archive }: {
+  tab: RepoTab;
+  cfg: AppConfig;
+  explorer: string;
   repository: SuiteV5Repository;
-  archive: VerifiedReleaseArchive | null;
-  hasRelease: boolean;
-  paid: boolean;
+  archive: VerifiedReleaseArchive;
 }) {
-  if (!archive) {
-    const subject = tab === "code" ? "Release files" : tab === "commits" ? "Release commit" : "Repository refs";
-    return (
-      <section className="suite-v5-repo-panel" aria-label={subject}>
-        <div className="suite-v5-panel-bar"><strong>{subject}</strong></div>
-        <div className="suite-v5-locked">
-          <LockKeyhole size={20} aria-hidden />
-          <h2>{hasRelease ? "Release locked" : "No verified Release available"}</h2>
-          {hasRelease && <p>{paid ? "Sign with your wallet to reopen this Release." : "One purchase unlocks the files, source commit and default branch."}</p>}
-        </div>
-      </section>
-    );
-  }
+  const [history, setHistory] = useState<Awaited<ReturnType<typeof readSuiteV5Refs>> | "unavailable">();
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setHistory(undefined);
+    void readSuiteV5Refs(cfg, explorer, repository, controller.signal).then((verified) => {
+      if (!controller.signal.aborted) setHistory(verified);
+    }, () => {
+      if (!controller.signal.aborted) setHistory("unavailable");
+    });
+    return () => controller.abort();
+  }, [cfg, explorer, repository, attempt]);
 
-  if (tab === "code") return <SuiteV5Code archive={archive} />;
-
+  const verified = history === "unavailable" ? undefined : history;
+  const refs = verified?.refs ?? suiteV5DefaultRef(repository);
+  const updates = verified?.updates ?? [];
   const commits = tab === "commits";
+  const subject = commits ? "Published commits" : "Repository refs";
+  const historyStatus = history === "unavailable" ? (
+    <div className="flex flex-wrap items-center gap-2" role="status">
+      <span>Additional refs and published commits are unavailable.</span>
+      <Button variant="outline" size="sm" onClick={() => setAttempt(attempt + 1)}>Retry</Button>
+    </div>
+  ) : !history ? <p role="status">Verifying ref updates…</p> : null;
+
   return (
-    <section className="suite-v5-repo-panel" aria-label={commits ? "Release commit" : "Repository refs"}>
-      <div className="suite-v5-panel-bar"><strong>{commits ? "Release commit" : "Default branch"}</strong></div>
-      <Table aria-label={commits ? "Release commit" : "Default branch"}>
-        <TableHeader><TableRow>
-          <TableHead>{commits ? "Source" : "Ref"}</TableHead>
-          <TableHead>Commit SHA</TableHead>
-          {!commits && <TableHead>Revision</TableHead>}
-        </TableRow></TableHeader>
-        <TableBody><TableRow>
-          <TableCell>{commits ? "Fixed Release" : <code>{`refs/heads/${repository.defaultBranch}`}</code>}</TableCell>
-          <TableCell>{commits ? <code>{archive.sourceCommit}</code> : <code>{repository.commit}</code>}</TableCell>
-          {!commits && <TableCell>{repository.revision}</TableCell>}
-        </TableRow></TableBody>
-      </Table>
-      <p className="suite-v5-panel-note">
-        {commits ? "This archive includes a single source snapshot." : "The default branch is verified on-chain and may advance independently of the fixed Release."}
-      </p>
-    </section>
+    <>
+      <div hidden={tab !== "code"}>
+        <SuiteV5Code archive={archive} refs={refs} defaultBranch={repository.defaultBranch} />
+        {historyStatus && <div className="suite-v5-ref-status">{historyStatus}</div>}
+      </div>
+      {(commits || tab === "refs") && (
+        <section className="suite-v5-repo-panel" aria-label={subject}>
+          <div className="suite-v5-panel-bar"><strong>{subject}</strong></div>
+          <Table aria-label={subject} className="table-fixed">
+            <TableHeader><TableRow>
+              <TableHead className="w-1/3">{commits ? "Ref or source" : "Ref"}</TableHead>
+              <TableHead>Commit SHA</TableHead>
+              <TableHead className="w-[6rem] text-right sm:w-[8rem]">{commits ? "Block" : "Revision"}</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
+              {commits ? (
+                <>
+                  <TableRow>
+                    <TableCell>Fixed Release</TableCell>
+                    <TableCell><code>{archive.sourceCommit}</code></TableCell>
+                    <TableCell className="text-right">—</TableCell>
+                  </TableRow>
+                  {updates.map((update) => (
+                    <TableRow key={`${update.name}:${update.revision}`}>
+                      <TableCell><code>{update.name}</code><small className="block text-muted-foreground">Revision {update.revision.toString()}</small></TableCell>
+                      <TableCell><code>{update.commit}</code></TableCell>
+                      <TableCell className="text-right"><a href={`${explorer}/tx/${update.transaction}`} target="_blank" rel="noreferrer">{update.blockNumber.toString()}</a></TableCell>
+                    </TableRow>
+                  ))}
+                </>
+              ) : refs.map((ref) => (
+                <TableRow key={ref.name}>
+                  <TableCell><code>{ref.name}</code></TableCell>
+                  <TableCell><code>{ref.commit}</code></TableCell>
+                  <TableCell className="text-right">{ref.revision.toString()}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          {historyStatus && <div className="suite-v5-panel-note">{historyStatus}</div>}
+          <p className="suite-v5-panel-note">
+            {commits ? "Commits published through ref updates and the signed Release. Git parent history is outside the archive." : "Current refs verified at the repository block."}
+          </p>
+        </section>
+      )}
+    </>
   );
 }
 
@@ -172,7 +210,7 @@ export default function SuiteV5Repo({ owner, repo }: { owner: string; repo: stri
     return () => { cancelled = true; };
   }, [cfg, directory, owner, repo]);
 
-  if (loading) return <div className="suite-v5-page" role="status">Verifying Suite v5 repository…</div>;
+  if (loading) return <div className="spinner" aria-live="polite">querying chain…</div>;
   if (error || !repository) {
     return <section className="suite-v5-page suite-v5-error" role="alert">{error || "Repository could not be verified."}</section>;
   }
@@ -196,7 +234,18 @@ export default function SuiteV5Repo({ owner, repo }: { owner: string; repo: stri
             <div className="suite-v5-purchase-action">{actions}</div>
           </div>
         )}
-        {tab !== "release" ? <SuiteV5GitView tab={tab} repository={repository} archive={archive} hasRelease={Boolean(release)} paid={paid} /> : (
+        {archive && <SuiteV5GitView tab={tab} cfg={cfg} explorer={profile.evmExplorer} repository={repository} archive={archive} />}
+        {!archive && tab !== "release" && (
+          <section className="suite-v5-repo-panel">
+            <div className="suite-v5-panel-bar"><strong>{tab === "code" ? "Release files" : tab === "commits" ? "Published commits" : "Repository refs"}</strong></div>
+            <div className="suite-v5-locked">
+              <LockKeyhole size={20} aria-hidden />
+              <h2>{release ? "Release locked" : "No verified Release available"}</h2>
+              {release && <p>{paid ? "Sign with your wallet to reopen this Release." : "One purchase unlocks Code, Commits and Refs."}</p>}
+            </div>
+          </section>
+        )}
+        {tab === "release" && (
           <section className="suite-v5-repo-panel" aria-labelledby="suite-v5-release-title">
             <div className="suite-v5-release-summary">
               <h2 id="suite-v5-release-title">{catalog ? (title && !legacyDemoTitle.test(title) ? title : paymentSystemTitle) : "No verified Release available"}</h2>
@@ -228,11 +277,8 @@ export default function SuiteV5Repo({ owner, repo }: { owner: string; repo: stri
             <Link to={`/${repoOwner}`} title={repoOwner} aria-label={repoOwner}>{repoOwner.slice(0, 12)}…</Link>
             <span aria-hidden> / </span><strong>{repository.name}</strong>
           </h1>
-          <span className="suite-v5-repo-badge"><LockKeyhole size={12} aria-hidden /> Suite v5</span>
+          <span className="badge suite-version suite-version-v5">Suite v5</span>
         </div>
-        <a className="suite-v5-explorer" href={`${profile.evmExplorer}/address/${repository.directory}`} target="_blank" rel="noreferrer">
-          <ExternalLink size={14} /> Directory
-        </a>
       </header>
       <nav className="tabs suite-v5-tabs" aria-label="Repository navigation">
         {tabs.map(({ id, label, icon: Icon }) => {
