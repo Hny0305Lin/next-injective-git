@@ -373,18 +373,30 @@ export function SuiteV5Checkout({ profile, release, evmExplorer }: { profile: Ch
       const mobile = connected?.id === WALLETCONNECT_ID;
       const lookup = mobile && action === "lookup" ? new AbortController() : null;
       walletLookup.current = lookup;
-      let walletChanged = false;
-      const onChange = () => {
-        walletChanged = true;
-        lookup?.abort();
+      let walletChange: ReleaseIssue | undefined;
+      const invalidateWallet = (message: string) => {
+        if (walletChange) return;
+        walletChange = new ReleaseIssue("WALLET-SESSION-CHANGED", message);
+        lookup?.abort(walletChange);
         confirm.current?.(false);
       };
       const check = () => {
         checkInteraction();
-        if (walletChanged) throw new ReleaseIssue("WALLET-SESSION-CHANGED", "请切回原订单的钱包和网络。");
+        if (walletChange) throw walletChange;
       };
-      const unsubscribe = ["accountsChanged", "chainChanged", "disconnect"]
-        .map((event) => listenWalletEvent(provider, event, onChange));
+      const unsubscribe = [
+        listenWalletEvent(provider, "accountsChanged", (accounts) => {
+          const current = Array.isArray(accounts) ? accounts[0] : undefined;
+          if (typeof current !== "string" || current.toLowerCase() !== account) {
+            invalidateWallet("钱包账户已变更。请切回原订单使用的账户后重试。");
+          }
+        }),
+        listenWalletEvent(provider, "chainChanged", (value) => {
+          const chainId = typeof value === "string" && /^(?:0x[0-9a-f]+|[0-9]+)$/i.test(value) ? Number(value) : value;
+          if (chainId !== profile.chainId) invalidateWallet(`钱包网络已变更。请切回 Injective EVM 测试网（链 ${profile.chainId}）。`);
+        }),
+        listenWalletEvent(provider, "disconnect", () => invalidateWallet("钱包已断开。请重新连接原订单使用的钱包。")),
+      ];
       try {
         const requireSigningSession = () => {
           if (mobile && !walletConnectCanSign(provider, profile.chainId, account)) {
@@ -408,7 +420,7 @@ export function SuiteV5Checkout({ profile, release, evmExplorer }: { profile: Ch
           try {
             const signature = await Promise.race([
               new Promise<never>((_, reject) => {
-                abort = () => reject(new ReleaseIssue("WALLETCONNECT-LOOKUP-TIMEOUT",
+                abort = () => reject(walletChange ?? new ReleaseIssue("WALLETCONNECT-LOOKUP-TIMEOUT",
                   "未收到查单签名。请检查手机钱包中的待处理请求，或重新连接原钱包后再查一次。"));
                 signal.addEventListener("abort", abort, { once: true });
               }),

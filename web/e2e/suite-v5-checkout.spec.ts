@@ -662,6 +662,7 @@ async function mockWalletConnectSdk(page: Page) {
       "  }",
       "  on(event, fn) { if (!this.events.has(event)) this.events.set(event, new Set()); this.events.get(event).add(fn); }",
       "  off(event, fn) { this.events.get(event)?.delete(fn); }",
+      "  emit(event, value) { this.events.get(event)?.forEach(fn => fn(value)); }",
       "  async request({ method, params }) {",
       "    if (method === 'eth_chainId') return 1439;",
       "    if (method === 'eth_accounts') return this.accounts;",
@@ -745,13 +746,30 @@ test("WalletConnect lookup can reconnect without submitting an abandoned signatu
   });
   await expect(dialog.getByText("正在通过 WalletConnect 发送订单查询签名请求…")).toBeVisible();
   await page.evaluate(() => {
-    const signature = (window as any).fixtureWalletConnect.signatures[1];
+    const fixture = (window as any).fixtureWalletConnect;
+    const signature = fixture.signatures[1];
+    const provider = fixture.providers.at(-1);
     signature.sent();
+    provider.emit("accountsChanged", [...provider.accounts]);
+    provider.emit("chainChanged", "0x59f");
+    provider.emit("chainChanged", 1439);
     signature.approve();
   });
   await expect(dialog.getByText("当前钱包没有此 Release 的订单，可以继续结账。")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "继续结账 · 0.1 WINJ" })).toBeVisible();
   expect(requests).toEqual(["challenge", "challenge", "release-orders"]);
+
+  await lookup.click();
+  await expect.poll(() => page.evaluate(() => (window as any).fixtureWalletConnect.signatures.length)).toBe(3);
+  await page.evaluate(() => {
+    const fixture = (window as any).fixtureWalletConnect;
+    const provider = fixture.providers.at(-1);
+    provider.emit("chainChanged", "0x1");
+    provider.emit("chainChanged", "0x59f");
+    fixture.signatures[2].approve();
+  });
+  await expect(dialog.getByRole("alert")).toContainText("钱包网络已变更");
+  expect(requests).toEqual(["challenge", "challenge", "release-orders", "challenge"]);
 });
 
 test("both WalletConnect entries cancel, immediately reopen, isolate late approvals and reuse valid sessions", async ({ page }) => {
