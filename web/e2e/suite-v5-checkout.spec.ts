@@ -262,6 +262,8 @@ const purchaseTrigger = (page: Page) => page.getByRole("button", { name: "购买
 const readTrigger = (page: Page) => page.getByRole("button", { name: "重新读取", exact: true });
 const recovery = (dialog: Locator) => dialog.getByRole("button", { name: "订单详情与恢复" });
 const downloadLink = (dialog: Locator) => dialog.getByRole("link", { name: "下载", exact: true });
+const saveReadingKey = (dialog: Locator) => dialog.getByRole("button", { name: "在此浏览器保存读取密钥" });
+const keySavedStatus = (dialog: Locator) => dialog.getByRole("status").filter({ hasText: "密钥已保存在此浏览器" });
 
 async function openCheckout(page: Page) {
   await page.goto(repositoryUrl);
@@ -319,10 +321,23 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   await checkLayout(dialog);
   await assertCloseOnly(page, dialog);
   await dialog.getByRole("button", { name: "生成读取密钥" }).click();
-  await dialog.getByRole("button", { name: "在此浏览器保存读取密钥" }).click();
-  await expect(dialog.getByText("密钥已保存在此浏览器")).toBeVisible();
+  await saveReadingKey(dialog).click();
+  await expect(keySavedStatus(dialog)).toBeVisible();
+  await expect(keySavedStatus(dialog)).toBeHidden({ timeout: 6_000 });
   await page.reload();
   await purchaseTrigger(page).click();
+  await expect(saveReadingKey(dialog)).toBeDisabled();
+  await expect(keySavedStatus(dialog)).toHaveCount(0);
+  const savedKeyTooltip = page.getByRole("tooltip");
+  await page.mouse.move(0, 0);
+  await saveReadingKey(dialog).hover();
+  await expect(savedKeyTooltip).toHaveText("密钥已保存在此浏览器");
+  await page.mouse.move(0, 0);
+  await expect(savedKeyTooltip).toBeHidden();
+  await dialog.getByRole("button", { name: "继续结账" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(saveReadingKey(dialog)).toBeFocused();
+  await expect(savedKeyTooltip).toBeVisible();
   await expect(dialog.getByRole("button", { name: "继续结账" })).toBeEnabled();
   expect(requests).toEqual([]);
   await dialog.getByRole("button", { name: "继续结账" }).click();
@@ -403,6 +418,16 @@ test("imports an old backup and validates the original order with a signature", 
   await dialog.getByRole("button", { name: "重新读取" }).click();
   await expect(downloadLink(dialog)).toBeVisible();
   expect(requests).toEqual(["challenge", "release-orders", "challenge", "access"]);
+  await recovery(dialog).click();
+  await expect(dialog.getByRole("heading", { name: "读取密钥", exact: true })).toHaveCount(0);
+  await expect(dialog.getByLabel("导入读取密钥")).toBeHidden();
+  const chooser = page.waitForEvent("filechooser");
+  await dialog.getByRole("button", { name: "导入备份" }).click();
+  await (await chooser).setFiles({
+    name: "igit-v5-reading-key.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(await encryptionIdentity())),
+  });
+  await expect(dialog.getByText(/候选密钥会在授权恢复成功后替换/)).toBeVisible();
 });
 
 test.describe("mobile checkout", () => {
@@ -416,6 +441,7 @@ test.describe("mobile checkout", () => {
     Object.assign(state, { key: (await encryptionIdentity()).publicKey, status: "settled" });
     const dialog = await openCheckout(page);
     await recovery(dialog).click();
+    await expect(dialog.getByLabel("导入读取密钥")).toBeVisible();
     await dialog.getByRole("button", { name: "签名查询原订单" }).click();
     const recover = dialog.getByRole("button", { name: "核验原订单并恢复密钥" });
     await expect(recover).toBeEnabled();
@@ -425,6 +451,7 @@ test.describe("mobile checkout", () => {
     await dialog.getByRole("button", { name: "在此浏览器保存读取密钥" }).click();
     await dialog.getByRole("button", { name: "重新读取" }).click();
     await expect(downloadLink(dialog)).toBeVisible();
+    await expect(dialog.getByRole("heading", { name: "读取密钥", exact: true })).toHaveCount(0);
     await checkLayout(dialog);
     await assertCloseOnly(page, dialog, true);
     const receiptTable = dialog.getByRole("table", { name: "链上回执" });
@@ -656,7 +683,8 @@ test("WalletConnect lookup can reconnect without submitting an abandoned signatu
   await dialog.getByRole("button", { name: "Scan with WalletConnect" }).click();
   await expect(dialog.getByRole("img", { name: "WalletConnect pairing QR code" })).toBeVisible();
   await page.evaluate(() => (window as any).fixtureWalletConnect.attempts[0].approve());
-  await expect(dialog.getByText("密钥已保存在此浏览器")).toBeVisible();
+  await expect(saveReadingKey(dialog)).toBeDisabled();
+  await expect(keySavedStatus(dialog)).toHaveCount(0);
 
   await dialog.getByRole("button", { name: "订单详情与恢复" }).click();
   await lookup.click();

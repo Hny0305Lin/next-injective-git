@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, CloudDownload, KeyRound, WalletCards } from "lucide-react";
 import { stringToHex } from "viem";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -39,6 +39,7 @@ const orderStatus = {
   reverted: "原交易已回滚", rejected: "原交易与订单不匹配", settled: "付款已核验",
 };
 const storageMessage = "浏览器存储不可用。请下载密钥备份，或在订单详情中用原钱包签名恢复。";
+const keySavedMessage = "密钥已保存在此浏览器";
 let activeOperation: object | null = null;
 
 function legacyKeySaved(marker: string) {
@@ -149,13 +150,21 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
   const walletLookup = useRef<AbortController | null>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const keyId = useId();
+  const keySavedHintId = useId();
   const transactionId = useId();
   const restoring = Boolean(scope && scope !== loadedScope);
   const paid = Boolean(scope && !restoring && identity && order?.publicKey === identity.publicKey && order.grantId);
   const key = candidate ?? identity;
+  const hasSavedKey = Boolean(identity && identity.publicKey === savedKey);
   const awaitingKey = Boolean(order && order.publicKey !== identity?.publicKey);
   const knownTransaction = order?.transaction ?? order?.receipt?.transaction;
   const waiting = Boolean(!order?.grantId && knownTransaction && order?.status !== "reverted" && order?.status !== "rejected");
+
+  useEffect(() => {
+    if (status !== keySavedMessage) return;
+    const timer = window.setTimeout(() => setStatus(current => current === keySavedMessage ? "" : current), 4_000);
+    return () => window.clearTimeout(timer);
+  }, [status]);
 
   function clearDownload() {
     if (downloadUrl.current) URL.revokeObjectURL(downloadUrl.current);
@@ -311,6 +320,7 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
       check();
       setSavedKey(identity.publicKey);
       setStorageIssue("");
+      setStatus(keySavedMessage);
     });
   }
 
@@ -488,6 +498,7 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
   const originalHash = selected?.status !== "reverted" ? selectedHash : "";
   const manualHash = (originalHash || transaction).trim().toLowerCase();
   const needRecovery = !paid && (awaitingKey || needsLookup || (!order && orders.length > 0));
+  const showKeyImport = Boolean(scope && !restoring && (!hasSavedKey || needRecovery || needsLookup || candidate));
   const lookupBeforeCheckout = needRecovery && needsLookup && orders.length === 0;
   const orderSummary = order || selected;
   const summaryStatus = orderSummary?.grantId ? "settled" : orderSummary?.status ?? "pending";
@@ -572,9 +583,21 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
                   {needRecovery && <Button variant="outline" disabled={busy} onClick={() => setRecovery(true)}>导入密钥或恢复原订单</Button>}
                   {identity && !candidate && (
                     <div className="suite-v5-key-actions">
-                      <span className="suite-v5-help">{savedKey === identity.publicKey ? "密钥已保存在此浏览器" : "密钥已载入 · 可保存或下载备份"}</span>
                       {paid && <span className="suite-v5-help">付款已核验</span>}
-                      <Button variant="outline" disabled={busy || savedKey === identity.publicKey || awaitingKey} onClick={() => void saveKey()}>在此浏览器保存读取密钥</Button>
+                      <div className="relative">
+                        <Button variant="outline" className="peer w-full aria-disabled:opacity-50"
+                          disabled={busy || hasSavedKey || awaitingKey} focusableWhenDisabled={hasSavedKey}
+                          aria-describedby={hasSavedKey && status !== keySavedMessage ? keySavedHintId : undefined}
+                          onClick={() => void saveKey()}>
+                          在此浏览器保存读取密钥
+                        </Button>
+                        {hasSavedKey && status !== keySavedMessage && (
+                          <span id={keySavedHintId} role="tooltip"
+                            className="pointer-events-none invisible absolute bottom-full left-1/2 z-10 w-max max-w-full -translate-x-1/2 pb-1 peer-hover:visible peer-focus-visible:visible">
+                            <span className="block rounded-md bg-foreground px-3 py-1.5 text-xs text-background">{keySavedMessage}</span>
+                          </span>
+                        )}
+                      </div>
                       <Button variant="outline" disabled={busy} onClick={() => downloadJSON(identity, keyFilename)}>下载读取密钥</Button>
                     </div>
                   )}
@@ -613,8 +636,8 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
                       </OrderDetailsTable>
                     </>
                   )}
-                  <Separator />
-                  <section className="suite-v5-checkout-section">
+                  {showKeyImport && <Separator />}
+                  <section className="suite-v5-checkout-section" hidden={!showKeyImport}>
                     <h3>读取密钥</h3>
                     <Label htmlFor={keyId}>导入读取密钥</Label>
                     <Input id={keyId} type="file" accept=".json,application/json" disabled={!scope || busy || restoring}
@@ -634,8 +657,14 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
                   <Separator />
                   <section className="suite-v5-checkout-section">
                     <h3>恢复操作</h3>
-                    <Button variant="outline" disabled={!scope || busy || restoring} onClick={() => void runWithWallet(key, "lookup")}>签名查询原订单</Button>
-                    {identity && <Button variant="outline" disabled={!scope || busy || restoring} onClick={() => void prepareKey()}>生成恢复密钥</Button>}
+                    <div className="flex flex-wrap gap-2">
+                      <Button variant="outline" disabled={!scope || busy || restoring} onClick={() => void runWithWallet(key, "lookup")}>签名查询原订单</Button>
+                      {identity && <Button variant="outline" disabled={!scope || busy || restoring} onClick={() => void prepareKey()}>生成恢复密钥</Button>}
+                      {hasSavedKey && !showKeyImport && (
+                        <Button variant="ghost" disabled={!scope || busy || restoring}
+                          onClick={() => document.getElementById(keyId)?.click()}>导入备份</Button>
+                      )}
+                    </div>
                     {orders.length > 0 && (
                       <fieldset className="suite-v5-checkout-section min-w-0 border-0 p-0" disabled={busy}>
                         <legend className="mb-2 text-sm font-medium">选择原订单</legend>
