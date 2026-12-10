@@ -1,9 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, CloudDownload, KeyRound, WalletCards } from "lucide-react";
+import { ChevronDown, CloudDownload, KeyRound, Printer, WalletCards } from "lucide-react";
 import { stringToHex } from "viem";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -30,7 +30,7 @@ type Checkout = ReturnType<typeof createReleaseCheckout>;
 type Check = () => void;
 type Action = (flow: Checkout, wallet: ReleaseSigner, check: Check) => Promise<void>;
 type CheckoutIssue = { message: string; code: string; id: string };
-type VerifiedDownload = { url: string; digest: string; size: number; files: VerifiedArchiveFile[] };
+type VerifiedDownload = { url: string; digest: string; size: number; files: VerifiedArchiveFile[]; redownload: boolean };
 
 const keyFilename = "igit-v5-reading-key.json";
 const transactionHash = /^0x[0-9a-fA-F]{64}$/;
@@ -50,13 +50,24 @@ function legacyKeySaved(marker: string) {
   }
 }
 
+function ReleaseDownloadLink({ download, filename, primary = false }: {
+  download: VerifiedDownload; filename: string; primary?: boolean;
+}) {
+  return (
+    <a data-slot="button" className={buttonVariants({ variant: primary ? "default" : "outline", size: "lg", className: "hover:no-underline" })}
+      href={download.url} download={filename}>
+      <CloudDownload aria-hidden /> {download.redownload ? "重新下载" : "下载"}
+    </a>
+  );
+}
+
 function DownloadArea({ download, filename }: { download: VerifiedDownload; filename: string }) {
   return (
     <section aria-label="已验证的 Release 下载" className="suite-v5-checkout-section">
-      <a className="inline-flex w-fit items-center gap-2 rounded-lg border border-border px-3 py-2 font-medium hover:bg-muted"
-        href={download.url} download={filename}>
-        <CloudDownload size={16} aria-hidden /> 下载
-      </a>
+      <div className="flex flex-wrap items-center gap-2">
+        <ReleaseDownloadLink download={download} filename={filename} />
+        <Button variant="outline" size="lg" hidden disabled><Printer aria-hidden /> 打印小票</Button>
+      </div>
       <dl className="suite-v5-order-fields">
         <div><dt>归档文件名</dt><dd>{filename}</dd></div>
         <div><dt>归档大小</dt><dd>{download.size.toLocaleString()} 字节</dd></div>
@@ -118,7 +129,13 @@ function OrderDetailsRow({ label, children }: { label: string; children: ReactNo
   );
 }
 
-export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile; release: Release }) {
+function ReceiptLink({ href, children }: { href: string; children: string }) {
+  return (
+    <a href={href} target="_blank" rel="noreferrer" className="suite-v5-receipt-link"><code>{children}</code></a>
+  );
+}
+
+export function SuiteV5Checkout({ profile, release, evmExplorer }: { profile: CheckoutProfile; release: Release; evmExplorer: string }) {
   const { connected, provider, connecting, cancelWalletConnect, disconnect } = useWallet();
   const account = connected?.ethAddress.toLowerCase();
   const chain = connected?.chainId;
@@ -231,6 +248,7 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
       if (chooseWallet) cancelWalletConnect();
       setChooseWallet(false);
       setStatus("");
+      setDownload(current => current && !current.redownload ? { ...current, redownload: true } : current);
     }
     setOpen(next);
   }
@@ -423,7 +441,7 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
             clearDownload();
             const url = URL.createObjectURL(new Blob([payload], { type: "application/x-tar" }));
             downloadUrl.current = url;
-            setDownload({ url, digest, size: payload.byteLength, files });
+            setDownload({ url, digest, size: payload.byteLength, files, redownload: false });
             setStatus("已验证归档和文件清单。");
             if (automatic) {
               const link = document.createElement("a");
@@ -503,6 +521,7 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
   const orderSummary = order || selected;
   const summaryStatus = orderSummary?.grantId ? "settled" : orderSummary?.status ?? "pending";
   const summaryTransaction = orderSummary?.transaction ?? orderSummary?.receipt?.transaction;
+  const summaryBlock = orderSummary?.receipt?.block;
   const walletLabel = connected ? connected.label + " · " + truncateAddress(connected.ethAddress) : "尚未连接钱包";
 
   return (
@@ -510,7 +529,10 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
       if (next || details.reason === "close-press") changeOpen(next);
       else details.cancel();
     }}>
-      <DialogTrigger render={<Button size="lg" disabled={restoring} />}>{paid ? "重新读取" : "购买并解锁"}</DialogTrigger>
+      <DialogTrigger render={<Button size="lg" variant={download?.redownload ? "outline" : "default"} disabled={restoring} />}>
+        {download?.redownload ? "付款详情" : paid ? "重新读取" : "购买并解锁"}
+      </DialogTrigger>
+      {download?.redownload && <ReleaseDownloadLink download={download} filename={release.filename} primary />}
       <DialogContent className="suite-v5-checkout-popup sm:max-w-xl" showCloseButton={false} initialFocus={closeButton}>
         <DialogHeader className="suite-v5-checkout-header">
           <DialogTitle className="text-lg leading-snug">{chooseWallet ? "选择付款钱包" : "Injective CypherOS Payment System"}</DialogTitle>
@@ -625,9 +647,15 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
                       <Separator />
                       <OrderDetailsTable title="链上回执">
                         <OrderDetailsRow label="原交易">
-                          {summaryTransaction ? <code>{summaryTransaction}</code> : <span className="text-muted-foreground">待登记</span>}
+                          {summaryTransaction ? (
+                            <ReceiptLink href={`${evmExplorer}/tx/${encodeURIComponent(summaryTransaction)}`}>{summaryTransaction}</ReceiptLink>
+                          ) : <span className="text-muted-foreground">待登记</span>}
                         </OrderDetailsRow>
-                        {orderSummary.receipt?.block && <OrderDetailsRow label="最终确认区块"><code>{orderSummary.receipt.block}</code></OrderDetailsRow>}
+                        {summaryBlock && (
+                          <OrderDetailsRow label="最终确认区块">
+                            <ReceiptLink href={`${evmExplorer}/block/${encodeURIComponent(summaryBlock)}`}>{String(summaryBlock)}</ReceiptLink>
+                          </OrderDetailsRow>
+                        )}
                         {orderSummary.paymentReceipt?.finalized === false && (
                           <OrderDetailsRow label="观察区块">
                             <code>{orderSummary.paymentReceipt.block}</code> · 最终区块 <code>{orderSummary.paymentReceipt.finalizedBlock ?? "未知"}</code>

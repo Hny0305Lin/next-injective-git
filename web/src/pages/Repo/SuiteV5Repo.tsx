@@ -184,7 +184,7 @@ export default function SuiteV5Repo() {
           </ul>
           <div className="suite-v5-purchase-action">
             <SuiteV5Checkout key={JSON.stringify([release.profile.directory, catalog.resource, catalog.digest])}
-              profile={release.profile} release={catalog} />
+              profile={release.profile} release={catalog} evmExplorer={profile.evmExplorer} />
           </div>
         </section>
       )}

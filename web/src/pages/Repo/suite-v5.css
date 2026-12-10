@@ -246,6 +246,14 @@
   overflow-wrap: anywhere;
 }
 
+.suite-v5-receipt-link,
+.suite-v5-receipt-link:visited,
+.suite-v5-receipt-link:hover {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
 .suite-v5-purchase-action [data-slot="button"].bg-primary,
 .suite-v5-checkout-popup [data-slot="button"].bg-primary {
   background: var(--primary);
