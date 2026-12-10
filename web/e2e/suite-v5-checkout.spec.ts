@@ -400,6 +400,7 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   await close(dialog).focus();
   await page.keyboard.press("Enter");
   await expect(dialog).toBeHidden();
+  await expect(redownloadLink(page).locator("svg")).toHaveCount(0);
   expect(await buttonSize(redownloadLink(page))).toEqual(await buttonSize(paymentDetails(page)));
   const walletRequests = await page.evaluate(() => (window as any).checkoutFixture.requests);
   const expectRedownload = async (link: Locator) => {
@@ -412,6 +413,7 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   await expectRedownload(redownloadLink(page));
   await expect(dialog).toBeHidden();
   await paymentDetails(page).click();
+  await expect(redownloadLink(dialog).locator("svg")).toBeVisible();
   await expectRedownload(redownloadLink(dialog));
   await expect(dialog).toBeVisible();
   expect(requests).toEqual(["challenge", "order", "payment-submitted", "settle-cypheros", "challenge", "access"]);

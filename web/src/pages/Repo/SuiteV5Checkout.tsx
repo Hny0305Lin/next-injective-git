@@ -60,7 +60,8 @@ function ReleaseDownloadLink({ download, filename, primary = false }: {
       className: primary ? "btn suite-v5-release-button" : "btn suite-v5-download-link",
     })}
       href={download.url} download={filename}>
-      <CloudDownload className="size-3.5" aria-hidden /> {download.redownload ? "重新下载" : "下载"}
+      {!primary && <CloudDownload className="size-3.5" aria-hidden />}
+      {download.redownload ? "重新下载" : "下载"}
     </a>
   );
 }
