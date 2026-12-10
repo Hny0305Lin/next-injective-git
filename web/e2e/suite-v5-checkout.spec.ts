@@ -8,11 +8,12 @@ import { encryptionIdentity } from "../../contracts/evm-v5-cypheros/web/experime
 
 const origin = "https://www.igit.xyz";
 const directory = "0x227b8a511660244a63a896026644397c081ed26f";
-const owner = "0x0000000000000000000000000000000000000001";
+const owner = "0x4a2bf44cdba86e1c56ed54f2d46e85bd2692dc86";
+const injectiveOwner = "inj1fg4lgnxm4phpc4hd2nedgm59h5nf9hyxkplmd0";
 const core = "0x0000000000000000000000000000000000000002";
 const buyer = "0x0000000000000000000000000000000000000003";
 const otherBuyer = "0x0000000000000000000000000000000000000004";
-const repo = "fixed-release-fixture";
+const repo = "demo-suitev5";
 const repositoryUrl = "/" + owner + "/" + repo + "?suite=5&directory=" + directory;
 const commit = "a".repeat(40);
 const resource = "c".repeat(32);
@@ -316,6 +317,26 @@ async function assertCloseOnly(page: Page, dialog: Locator, touch = false) {
   else await page.mouse.click(3, 3);
   await expect(dialog).toBeVisible();
 }
+
+test("opens the Suite v5 demo with both the short path and the suite-only URL", async ({ page }) => {
+  const release = publication();
+  await mockRepository(page, () => release);
+
+  for (const path of ["/v5/demo", `/${injectiveOwner}/${repo}?suite=5`]) {
+    await page.goto(path);
+    await expect(page).toHaveURL(new URL(path, page.url()).href);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(`${injectiveOwner} / ${repo}`);
+    await expect(purchaseTrigger(page)).toBeVisible();
+  }
+});
+
+test("rejects an explicit unapproved Suite v5 directory", async ({ page }) => {
+  const release = publication();
+  await mockRepository(page, () => release);
+
+  await page.goto(`/v5/demo?directory=${core}`);
+  await expect(page.getByRole("alert").filter({ hasText: "This Suite v5 Directory is not enabled for Injective Testnet." })).toBeVisible();
+});
 
 test("shows author-written release notes with copyable code and omits the locked file details", async ({ page, context }) => {
   const release = publication();

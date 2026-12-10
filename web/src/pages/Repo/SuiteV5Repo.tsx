@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { ExternalLink, LockKeyhole, PackageCheck } from "lucide-react";
 import { Markdown } from "@/components/Markdown";
 import { loadConfig, networkProfile } from "../../lib/profile";
@@ -66,14 +66,15 @@ function validCommit(value: string | null): string {
   return value ? `${value.slice(0, 7)}…${value.slice(-7)}` : "No published commit";
 }
 
-export default function SuiteV5Repo() {
-  const { owner = "", repo = "" } = useParams();
+export default function SuiteV5Repo({ owner, repo }: { owner: string; repo: string }) {
   const [searchParams] = useSearchParams();
   const cfg = useMemo(() => loadConfig(), []);
   const profile = networkProfile(cfg);
-  const directoryInput = searchParams.get("directory") ?? "";
-  const directory = profile.previewSuiteDirectories?.find(
-    (item) => item.address.toLowerCase() === directoryInput.toLowerCase(),
+  const directories = profile.previewSuiteDirectories;
+  const directoryInput = searchParams.get("directory");
+  const defaultDirectory = directories?.length === 1 ? directories[0].address : undefined;
+  const directory = directoryInput === null ? defaultDirectory : directories?.find(
+    ({ address }) => address.toLowerCase() === directoryInput.toLowerCase(),
   )?.address;
   const [repository, setRepository] = useState<SuiteV5Repository | null>(null);
   const [release, setRelease] = useState<{ catalog: FixedReleaseCatalog; profile: CheckoutProfile } | null>(null);

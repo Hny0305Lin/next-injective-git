@@ -871,6 +871,11 @@ export default function App() {
                 <Route path="/archive/cosmwasm-v1" element={<Suspense fallback={<RouteSpinner />}><LazyArchive /></Suspense>} />
                 <Route path="/archive/cosmwasm-v1/:owner" element={<Suspense fallback={<RouteSpinner />}><LazyArchiveOwner /></Suspense>} />
                 <Route path="/archive/cosmwasm-v1/:owner/:repo/*" element={<Suspense fallback={<RouteSpinner />}><LazyRepo key="cosmwasm-v1" contractKind="cosmwasm-v1" /></Suspense>} />
+                <Route path="/v5/demo" element={
+                  <Suspense fallback={<RouteSpinner />}>
+                    <LazyRepo suiteV5Repository={{ owner: "inj1fg4lgnxm4phpc4hd2nedgm59h5nf9hyxkplmd0", repo: "demo-suitev5" }} />
+                  </Suspense>
+                } />
                 <Route path="/:owner" element={<Suspense fallback={<RouteSpinner />}><LazyOwner /></Suspense>} />
                 <Route path="/:owner/:repo/*" element={<Suspense fallback={<RouteSpinner />}><LazyRepo key="evm-v2" /></Suspense>} />
               </Routes>

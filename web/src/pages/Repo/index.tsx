@@ -67,16 +67,19 @@ function compactRepositoryOwner(owner: string): string {
 
 interface RepoProps {
   contractKind?: RepositoryContractKind;
+  suiteV5Repository?: { owner: string; repo: string };
 }
 
 interface PageResolvedRepo extends Omit<ResolvedRepo, "repoId"> {
   repoId: Hex | null;
 }
 
-export default function Repo({ contractKind = "evm-v2" }: RepoProps) {
+export default function Repo({ contractKind = "evm-v2", suiteV5Repository }: RepoProps) {
+  const { owner = "", repo = "" } = useParams();
   const [routeSearch] = useSearchParams();
+  if (suiteV5Repository) return <SuiteV5Repo {...suiteV5Repository} />;
   if (contractKind !== "cosmwasm-v1" && routeSearch.get("suite") === "5") {
-    return <SuiteV5Repo />;
+    return <SuiteV5Repo owner={owner} repo={repo} />;
   }
   return <ExistingSuiteRepo contractKind={contractKind} />;
 }
