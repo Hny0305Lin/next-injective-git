@@ -45,7 +45,7 @@ function paxFields(bytes) {
   return fields;
 }
 
-export async function verifyReleaseArchive(payload, binding, { includeSizes = false } = {}) {
+export async function verifyReleaseArchive(payload, binding, { includeSizes = false, includeOffsets = false } = {}) {
   if (!Array.isArray(binding?.files) || binding.files.length < 1 || binding.files.length > 100 ||
       payload.length < 1024 || payload.length % 512) invalid();
   const expected = new Map();
@@ -54,7 +54,7 @@ export async function verifyReleaseArchive(payload, binding, { includeSizes = fa
         !/^[a-f0-9]{40}$/.test(file.gitBlobOid) || expected.has(file.path)) invalid();
     expected.set(file.path, file);
   }
-  const sizes = new Map();
+  const entries = new Map();
   let offset = 0;
   let extended;
   let ended = false;
@@ -93,16 +93,18 @@ export async function verifyReleaseArchive(payload, binding, { includeSizes = fa
       continue;
     }
     const file = expected.get(path);
-    if (![0, 48].includes(type) || !validPath(path) || !file || sizes.has(path)) invalid();
+    if (![0, 48].includes(type) || !validPath(path) || !file || entries.has(path)) invalid();
     const blobHeader = encoder.encode(`blob ${size}\0`);
     const blob = new Uint8Array(blobHeader.length + size);
     blob.set(blobHeader);
     blob.set(content, blobHeader.length);
     if (await digest('SHA-256', content) !== file.sha256 || await digest('SHA-1', blob) !== file.gitBlobOid) invalid();
-    sizes.set(path, content.byteLength);
+    entries.set(path, { size, offset: start });
   }
-  if (!ended || sizes.size !== expected.size) invalid();
+  if (!ended || entries.size !== expected.size) invalid();
   return binding.files.map(({ path, sha256, gitBlobOid }) => ({
-    path, sha256, gitBlobOid, ...(includeSizes ? { size: sizes.get(path) } : {}),
+    path, sha256, gitBlobOid,
+    ...(includeSizes ? { size: entries.get(path).size } : {}),
+    ...(includeOffsets ? { offset: entries.get(path).offset } : {}),
   }));
 }

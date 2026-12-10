@@ -13,8 +13,9 @@ const out = resolve(destination);
 const currentPage = await readFile(join(out, 'index.html'), 'utf8');
 const bootstrap = currentPage.match(/<script id="suite-v5-bootstrap" type="application\/json">([^<]+)<\/script>/)?.[1];
 if (!bootstrap) throw new Error('Existing public Release profile is required');
-const { profile, release } = JSON.parse(bootstrap);
-if (profile.version !== 5 || profile.chainId !== 1439 || release.kind !== 'fixed-release') {
+const { profile, release, releaseRef = release } = JSON.parse(bootstrap);
+if (profile.version !== 5 || profile.chainId !== 1439 || (release && release.kind !== 'fixed-release') ||
+    !/^[a-f0-9]{32}$/.test(releaseRef?.resource ?? '') || !/^[a-f0-9]{64}$/.test(releaseRef?.digest ?? '')) {
   throw new Error('Expected an existing Suite v5 fixed Release on Injective testnet');
 }
 profile.origin = stableReleaseOrigin(apiOrigin ?? profile.origin);
@@ -41,6 +42,7 @@ for (const { name, bytes } of artifacts) {
   await writeFile(join(out, 'proof', name), bytes);
 }
 const html = await readFile(join(import.meta.dirname, 'fixed-release-page.html'), 'utf8');
-const publicBootstrap = JSON.stringify({ profile, release }).replaceAll('<', '\\u003c');
+const publicBootstrap = JSON.stringify({ profile, releaseRef: { resource: releaseRef.resource, digest: releaseRef.digest } })
+  .replaceAll('<', '\\u003c');
 await writeFile(join(out, 'index.html'), html.replace('type="application/json"></script>',
   () => 'type="application/json">' + publicBootstrap + '</script>'));

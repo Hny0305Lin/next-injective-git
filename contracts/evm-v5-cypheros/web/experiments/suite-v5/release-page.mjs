@@ -1,5 +1,5 @@
 import { formatUnits, verifyMessage } from 'viem';
-import { publisherMessage } from './reader.mjs';
+import { fixedReleaseMessage } from './release-publication.mjs';
 import { createReleaseCheckout, encryptionIdentity, importReadingKey, readingKeyMarker } from './release-checkout.mjs';
 import { cypherosTestnet, paymentAsset, validAtomicAmount } from './cypheros.mjs';
 import { releaseOrderID } from './paid-profile.mjs';
@@ -145,8 +145,9 @@ function checkoutFlow() {
 
 try {
   const bootstrap = el('suite-v5-bootstrap').textContent.trim();
+  let releaseRef;
   if (bootstrap) {
-    ({ profile, release } = JSON.parse(bootstrap));
+    ({ profile, release, releaseRef } = JSON.parse(bootstrap));
   } else {
     [profile, release] = await Promise.all([
       fetchJSON('/api/suite-v5/profile'),
@@ -164,8 +165,14 @@ try {
   if (!/^0x[0-9a-f]{40}$/.test(profile.directory) || !/^0x[0-9a-f]{40}$/.test(profile.publisher)) {
     throw new Error('Suite v5 Directory 或发布者地址无效');
   }
+  if (releaseRef) {
+    ({ release } = await fetchJSON(new URL((profile.apiBase ?? '') + '/catalog', api)));
+    if (release?.resource !== releaseRef.resource || release?.digest !== releaseRef.digest) {
+      throw new Error('Release 已变化，请刷新仓库页后重试。');
+    }
+  }
   if (release?.kind !== 'fixed-release' || !/^[a-f0-9]{32}$/.test(release.resource) ||
-      !/^[a-f0-9]{64}$/.test(release.digest) || release.digest !== release.manifest?.sha256 ||
+      !/^[a-f0-9]{64}$/.test(release.digest) ||
       !/^[A-Za-z0-9._-]{1,100}$/.test(release.filename) || !validAtomicAmount(release.amount)) {
     throw new Error('Suite v5 固定 Release 清单或价格无效');
   }
@@ -175,15 +182,8 @@ try {
       throw new Error('Release 已变化，请刷新仓库页后重试。');
     }
   }
-  if (release.binding?.schema !== 1 || release.binding.chainId !== profile.chainId ||
-      release.binding.directory?.toLowerCase() !== profile.directory.toLowerCase() ||
-      !/^0x[a-f0-9]{64}$/.test(release.binding.repositoryId ?? '') ||
-      !/^[a-f0-9]{40}$/.test(release.binding.sourceCommit ?? '') || !Array.isArray(release.binding.files) ||
-      release.binding.files.length < 1) {
-    throw new Error('Suite v5 固定 Release 仓库绑定无效');
-  }
   if (!await verifyMessage({ address: profile.publisher, signature: release.signature,
-    message: publisherMessage(profile, release.resource, release.manifest, release.binding) })) {
+    message: fixedReleaseMessage(profile, release.resource, release.digest, release.binding) })) {
     throw new Error('Suite v5 固定 Release 发布者签名无效');
   }
   const asset = paymentAsset(release);

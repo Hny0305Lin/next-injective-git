@@ -111,11 +111,11 @@ export function createReleaseCheckout({
     const { manifest, payload, files } = await releaseStep('RELEASE-READ', () => openResource(profile, {
       ...wallet,
       signMessage: (request) => releaseStep('READ-SIGN', () => wallet.signMessage(request)),
-    }, identity, release.resource, { publication: release, requestId: activeRequestId }));
+    }, identity, release.resource, { publication: release, requestId: activeRequestId, includeFileOffsets: true }));
     await wallet.verifyAccount();
     check();
     if (manifest.kind !== 'source-tar') throw new Error('Release 内容类型无效');
-    onDownload(payload, manifest.plaintext.sha256, automatic, files);
+    onDownload(payload, manifest.plaintext.sha256, automatic, files, manifest.releaseBinding.sourceCommit);
   }
 
   async function checkout(wallet, check) {

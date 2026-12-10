@@ -2,6 +2,7 @@ import { verifyMessage } from 'viem';
 import { profileKind } from './paid-profile.mjs';
 import { subscriptionKind } from './subscription.mjs';
 import { verifyReleaseArchive } from './release-verify.mjs';
+import { fixedReleaseMessage } from './release-publication.mjs';
 
 const utf8 = new TextEncoder();
 const text = new TextDecoder('utf-8', { fatal: true });
@@ -160,16 +161,23 @@ export async function authorize(profile, wallet, identity, resource, action, opt
   throw new Error('Wallet authorization could not be completed');
 }
 
-export async function openResource(profile, wallet, identity, resource, { publication, requestId } = {}) {
+export async function openResource(profile, wallet, identity, resource, { publication, requestId, includeFileOffsets = false } = {}) {
   const access = await authorize(profile, wallet, identity, resource, 'read', { requestId });
-  if (publication && (access.manifest.size !== publication.manifest.size ||
-      access.manifest.sha256 !== publication.manifest.sha256 || access.signature !== publication.signature)) {
-    throw readFailure('PUBLICATION_MISMATCH', 'publication-verification',
-      'Access does not match the verified publication', undefined, requestId);
+  if (publication) {
+    const matchesManifest = publication.kind === 'fixed-release'
+      ? access.binding && access.manifest.sha256 === publication.digest
+      : access.manifest.sha256 === publication.manifest.sha256 && access.manifest.size === publication.manifest.size;
+    if (!matchesManifest || resource !== publication.resource || access.signature !== publication.signature) {
+      throw readFailure('PUBLICATION_MISMATCH', 'publication-verification',
+        'Access does not match the verified publication', undefined, requestId);
+    }
   }
+  let message;
   try {
-    if (!(await verifyMessage({ address: profile.publisher, signature: access.signature,
-      message: publisherMessage(profile, resource, access.manifest, access.releaseBinding) }))) {
+    message = access.binding
+      ? fixedReleaseMessage(profile, resource, access.manifest.sha256, access.binding)
+      : publisherMessage(profile, resource, access.manifest);
+    if (!(await verifyMessage({ address: profile.publisher, signature: access.signature, message }))) {
       throw readFailure('PUBLICATION_SIGNATURE_INVALID', 'publication-verification',
         'Publication signature invalid', undefined, requestId);
     }
@@ -209,9 +217,16 @@ export async function openResource(profile, wallet, identity, resource, { public
       !['git-pack', 'source-tar', profileKind, subscriptionKind].includes(manifest.kind)) {
     throw readFailure('MANIFEST_INVALID', 'manifest-verification', 'Invalid private manifest', undefined, requestId);
   }
-  if (manifest.kind === 'source-tar' && JSON.stringify(manifest.releaseBinding) !== JSON.stringify(access.releaseBinding)) {
-    throw readFailure('RELEASE_BINDING_MISMATCH', 'manifest-verification',
-      'Fixed Release repository binding does not match its signed manifest', undefined, requestId);
+  if (access.binding) {
+    try {
+      if (manifest.kind !== 'source-tar' || !/^[a-f0-9]{40}$/.test(manifest.releaseBinding?.sourceCommit ?? '') ||
+          fixedReleaseMessage(profile, resource, access.manifest.sha256, manifest.releaseBinding) !== message) {
+        throw new Error('Fixed Release repository binding differs from its public listing');
+      }
+    } catch (cause) {
+      throw readFailure('RELEASE_BINDING_MISMATCH', 'manifest-verification',
+        'Fixed Release repository binding does not match its signed manifest', cause, requestId);
+    }
   }
   if (manifest.kind === 'git-pack' && !/^[0-9a-f]{40}$/.test(manifest.commit)) {
     throw readFailure('MANIFEST_INVALID', 'manifest-verification', 'Invalid Git commit', undefined, requestId);
@@ -226,7 +241,8 @@ export async function openResource(profile, wallet, identity, resource, { public
   let files;
   if (manifest.kind === 'source-tar') {
     try {
-      files = await verifyReleaseArchive(payload, access.releaseBinding, { includeSizes: true });
+      files = await verifyReleaseArchive(payload, manifest.releaseBinding ?? manifest,
+        { includeSizes: true, includeOffsets: includeFileOffsets });
     } catch (cause) {
       throw readFailure(cause.code ?? 'RELEASE_ARCHIVE_INVALID', 'archive-verification',
         'Decrypted Release archive failed its signed file-list check', cause, requestId);

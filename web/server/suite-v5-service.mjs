@@ -19488,6 +19488,28 @@ var init_release_verify = __esm({
   }
 });
 
+// ../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-publication.mjs
+function releaseRepositoryBinding(profile, binding) {
+  if (binding?.schema !== 1 || binding.chainId !== profile.chainId || binding.directory !== profile.directory || !/^0x[0-9a-f]{64}$/.test(binding.repositoryId ?? "") || !/^0x[0-9a-f]{40}$/.test(binding.repositoryOwner ?? "") || typeof binding.repositoryName !== "string" || !/^[A-Za-z0-9._-]{1,100}$/.test(binding.repositoryName)) {
+    throw new Error("Invalid fixed Release repository binding");
+  }
+  const { schema, chainId, directory, repositoryId, repositoryOwner, repositoryName } = binding;
+  return { schema, chainId, directory, repositoryId, repositoryOwner, repositoryName };
+}
+function fixedReleaseMessage(profile, resource, digest, binding) {
+  return [
+    "igit Suite v5 fixed Release publication",
+    resource,
+    digest,
+    JSON.stringify(releaseRepositoryBinding(profile, binding))
+  ].join("\n");
+}
+var init_release_publication = __esm({
+  "../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-publication.mjs"() {
+    "use strict";
+  }
+});
+
 // ../contracts/evm-v5-cypheros/web/experiments/suite-v5/reader.mjs
 async function describe(bytes) {
   return { size: bytes.byteLength, sha256: await hash3(bytes) };
@@ -19499,6 +19521,7 @@ var init_reader = __esm({
     init_paid_profile();
     init_subscription();
     init_release_verify();
+    init_release_publication();
     utf8 = new TextEncoder();
     text = new TextDecoder("utf-8", { fatal: true });
     encode4 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -21567,6 +21590,7 @@ init_esm();
 init_reader();
 init_paid_profile();
 init_subscription();
+init_release_publication();
 async function seal(profile, resource, publicKey, contentKey) {
   const key = await crypto.subtle.importKey("spki", decode2(publicKey), keyAlgorithm, false, ["encrypt"]);
   if (key.algorithm.modulusLength !== 3072) throw new Error("Invalid encryption public key");
@@ -21607,11 +21631,13 @@ async function wrapReleaseOrder(seller, order2, { originalOrigin = seller.profil
 
 // ../contracts/evm-v5-cypheros/web/experiments/suite-v5/service.mjs
 init_release_storage();
+init_release_publication();
 var address3 = /^0x[0-9a-f]{40}$/;
 var opaqueID = /^[0-9a-f]{32}$/;
 var nonceTTL = 6e4;
 var releaseNonceTTL = 3e5;
 var linkTTL = 3e4;
+var legacyDemoDescription = /^A testnet release containing the single selected test file\.?$/i;
 var ChallengeStore = class {
   constructor(db) {
     this.db = db;
@@ -21721,7 +21747,7 @@ async function start(directory, config, {
   if (paidProfile && (paidProfile.kind !== profileKind || catalog.release || publicSnapshot || demoWallets || paidProfile.resource !== offer?.resource || offer?.digest !== resources[paidProfile.resource]?.manifest?.sha256)) {
     throw new Error("Expected a fixed owner profile publication");
   }
-  if (paidRelease && (!payment || catalog.release.resource !== offer?.resource || catalog.release.digest !== offer?.digest || offer?.digest !== resources[offer?.resource]?.manifest?.sha256 || catalog.release.binding?.schema !== 1 || catalog.release.binding.chainId !== profile.chainId || catalog.release.binding.directory?.toLowerCase() !== profile.directory.toLowerCase() || !/^0x[0-9a-f]{64}$/.test(catalog.release.binding.repositoryId ?? "") || !/^[0-9a-f]{40}$/.test(catalog.release.binding.sourceCommit ?? "") || !Array.isArray(catalog.release.binding.files) || catalog.release.binding.files.length < 1 || demoWallets || plan || room || sponsorship || paidProfile)) {
+  if (paidRelease && (!payment || catalog.release.resource !== offer?.resource || catalog.release.digest !== offer?.digest || offer?.digest !== resources[offer?.resource]?.manifest?.sha256 || !opaqueID.test(offer?.resource ?? "") || !/^[0-9a-f]{64}$/.test(offer?.digest ?? "") || demoWallets || plan || room || sponsorship || paidProfile)) {
     throw new Error("Expected a paid fixed Release with a matching encrypted source archive");
   }
   if (payment && !plan && !sponsorship && (offer?.digest !== resources[offer?.resource]?.manifest?.sha256 || (paidProfile ?? catalog.release)?.resource !== offer?.resource || demoWallets)) {
@@ -21729,18 +21755,34 @@ async function start(directory, config, {
   }
   let seller;
   let storage;
+  let publicRelease;
   if (paidRelease) {
+    const { title, description, filename, binding: configuredBinding, signature } = catalog.release;
+    const binding = releaseRepositoryBinding(profile, configuredBinding);
+    if (typeof title !== "string" || typeof description !== "string" || typeof filename !== "string" || !/^[A-Za-z0-9._-]{1,100}$/.test(filename)) {
+      throw new Error("Invalid fixed Release listing");
+    }
     seller = config.seller ?? JSON.parse(readFileSync2(join3(directory, "..", "seller.json"), "utf8"));
-    const publisher = privateKeyToAccount(seller.publisherKey).address.toLowerCase();
+    const publisher = privateKeyToAccount(seller.publisherKey);
     const issuer = privateKeyToAccount(seller.issuerKey).address.toLowerCase();
     const entry = resources[offer.resource];
-    if (publisher !== profile.publisher || issuer !== payment.issuer || seller.profile.origin !== originalOrigin || ["directory", "chainId", "version", "publisher"].some((field) => seller.profile[field] !== profile[field]) || seller.offer.resource !== offer.resource || seller.offer.digest !== offer.digest || !matchesPayment(seller.payment, payment) || seller.payment.firstBlock !== payment.firstBlock || decode2(seller.contentKey).length !== 32 || payment.recipients.some((recipient2) => !seller.payment.recipients.includes(recipient2) || privateTransferAddress(BigInt(seller.recipientScalars[recipient2])) !== recipient2) || !opaqueID.test(entry.manifest.id) || !opaqueID.test(entry.object) || entry.signature !== catalog.release.signature || entry.manifest.size !== catalog.release.manifest?.size || offer.digest !== catalog.release.manifest?.sha256 || JSON.stringify(entry.releaseBinding) !== JSON.stringify(catalog.release.binding) || !await verifyMessage({
-      address: publisher,
-      signature: entry.signature,
-      message: publisherMessage(profile, offer.resource, entry.manifest, catalog.release.binding)
-    })) {
+    const message = fixedReleaseMessage(profile, offer.resource, offer.digest, binding);
+    const legacyBinding = entry.releaseBinding;
+    if (publisher.address.toLowerCase() !== profile.publisher || issuer !== payment.issuer || seller.profile.origin !== originalOrigin || ["directory", "chainId", "version", "publisher"].some((field) => seller.profile[field] !== profile[field]) || seller.offer.resource !== offer.resource || seller.offer.digest !== offer.digest || !matchesPayment(seller.payment, payment) || seller.payment.firstBlock !== payment.firstBlock || decode2(seller.contentKey).length !== 32 || payment.recipients.some((recipient2) => !seller.payment.recipients.includes(recipient2) || privateTransferAddress(BigInt(seller.recipientScalars[recipient2])) !== recipient2) || !opaqueID.test(entry.manifest.id) || !opaqueID.test(entry.object) || entry.signature !== signature || legacyBinding && (JSON.stringify(legacyBinding) !== JSON.stringify(configuredBinding) || entry.manifest.size !== catalog.release.manifest?.size || offer.digest !== catalog.release.manifest?.sha256) || !await verifyMessage({ address: publisher.address, signature, message: legacyBinding ? publisherMessage(profile, offer.resource, entry.manifest, legacyBinding) : message })) {
       throw new Error("Fixed Release seller credentials do not match the public offer");
     }
+    publicRelease = {
+      kind: "fixed-release",
+      resource: offer.resource,
+      digest: offer.digest,
+      title,
+      filename,
+      binding,
+      description: legacyDemoDescription.test(description.trim()) ? "" : description,
+      signature: legacyBinding ? await publisher.signMessage({ message }) : signature,
+      ...paymentAsset(payment),
+      amount: payment.amount
+    };
     seller = { ...seller, profile: { ...seller.profile, origin: profile.origin } };
     if (config.storage) storage = (await Promise.resolve().then(() => (init_release_storage(), release_storage_exports))).releaseStorage(config.storage, "READER");
     if (config.storage?.origin !== profile.objectOrigin || !localProfile && !storage) {
@@ -21873,7 +21915,7 @@ async function start(directory, config, {
         amount: payment?.amount ?? offer.amount,
         manifest: { sha256: offer.digest, size: resources[offer.resource].manifest.size },
         signature: resources[offer.resource].signature
-      } } : paidRelease ? { release: { ...catalog.release, ...paymentAsset(payment), amount: payment.amount } } : catalog);
+      } } : paidRelease ? { release: publicRelease } : catalog);
     }
     if (req.method === "GET" && publicSnapshot && pathname === "/public/source.tar") {
       return send(res, readFileSync2(join3(directory, publicSnapshot)), 200, "application/x-tar");
@@ -22075,9 +22117,8 @@ async function start(directory, config, {
       return send(res, {
         manifest: { size: size5, sha256: sha2564, url: await link(id2) },
         payloadUrl: await link(entry.object),
-        signature: entry.signature,
         envelope,
-        ...paidRelease ? { releaseBinding: entry.releaseBinding } : {}
+        ...paidRelease ? { signature: publicRelease.signature, binding: publicRelease.binding } : { signature: entry.signature }
       });
     }
     const pageRoute = paidRelease ? "/release/" : sponsorRoute || (room ? "/workspace/" + room.repository : plan ? "/subscription" : ownerRoute || "/");
@@ -22089,8 +22130,7 @@ async function start(directory, config, {
       );
       if (paidRelease) {
         const { listenPort: _listenPort, ...publicProfile } = profile;
-        const release = { ...catalog.release, ...paymentAsset(payment), amount: payment.amount };
-        const bootstrap = JSON.stringify({ profile: publicProfile, release }).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+        const bootstrap = JSON.stringify({ profile: publicProfile, release: publicRelease }).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
         const html = page.replace(
           '<script id="suite-v5-bootstrap" type="application/json"></script>',
           `<script id="suite-v5-bootstrap" type="application/json">${bootstrap}</script>`

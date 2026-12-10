@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { encodeAbiParameters, keccak256, stringToHex, toFunctionSelector } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { suiteV5ReleaseMessage } from "../src/lib/suite-v5";
+import { fixedReleaseMessage, releaseRepositoryBinding } from "../../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-publication.mjs";
 import { encryptionIdentity } from "../../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-checkout.mjs";
 
 const origin = "https://www.igit.xyz";
@@ -16,6 +16,7 @@ const otherBuyer = "0x0000000000000000000000000000000000000004";
 const repo = "demo-suitev5";
 const repositoryUrl = "/" + owner + "/" + repo + "?suite=5&directory=" + directory;
 const commit = "a".repeat(40);
+const branchTip = "b".repeat(40);
 const resource = "c".repeat(32);
 const publisher = privateKeyToAccount(generatePrivateKey());
 const orderId = "00000000-0000-4000-8000-000000000005";
@@ -79,12 +80,13 @@ function publication(resourceId = resource, tampered = false) {
   const manifest = describe(manifestBytes);
   const payloadUrl = profile.objectOrigin + "/payload?fixture=1";
   const manifestUrl = profile.objectOrigin + "/manifest?fixture=1";
-  const signature = publisher.signMessage({ message: suiteV5ReleaseMessage(profile, resourceId, manifest, baseBinding) });
+  const binding = releaseRepositoryBinding(profile, baseBinding);
+  const signature = publisher.signMessage({ message: fixedReleaseMessage(profile, resourceId, manifest.sha256, binding) });
   return {
-    manifestBytes, manifestUrl, payload, payloadUrl, signature,
+    manifest, manifestBytes, manifestUrl, payload, payloadUrl, signature,
     catalog: {
       kind: "fixed-release", title: "Fixture Release", description: "Browser acceptance fixture",
-      filename: "fixture.tar", digest: manifest.sha256, manifest, binding: baseBinding, resource: resourceId, ...payment,
+      filename: "fixture.tar", digest: manifest.sha256, binding, resource: resourceId, ...payment,
     },
     envelope: (publicKey: string) => publicEncrypt({
       key: createPublicKey({ key: Buffer.from(publicKey, "base64url"), format: "der", type: "spki" }),
@@ -108,7 +110,7 @@ async function mockRepository(page: Page, release: () => ReturnType<typeof publi
       ["suiteDirectory()", encode(["address"], [directory])],
       ["repositories(bytes32)", encode(["address", "string", "string", "bool"], [owner, repo, "main", false])],
       ["refs(bytes32,bytes32)", encode(["bytes20", "bytes32", "uint64", "uint64"],
-        ["0x" + commit, "0x" + release().catalog.digest, BigInt(release().catalog.manifest.size), 1n])],
+        ["0x" + branchTip, "0x" + release().catalog.digest, BigInt(release().manifest.size), 1n])],
     ].map(([fn, output]) => [toFunctionSelector(fn), output]));
     const result = method === "eth_call" ? calls.get(params[0].data.slice(0, 10)) : ({
       eth_chainId: "0x59f", eth_blockNumber: "0x100", eth_getCode: "0x1234", eth_getBalance: "0x0",
@@ -247,9 +249,9 @@ async function mockOrders(page: Page, release: () => ReturnType<typeof publicati
         return send({ orderId, ...grant });
       case "access": {
         if (state.status !== "settled" || input.publicKey !== state.key) return send({ code: "ACCESS_DENIED" }, 403);
-        const { catalog, signature, envelope, manifestUrl, payloadUrl } = release();
-        return send({ manifest: { ...catalog.manifest, url: manifestUrl }, signature: await signature,
-          releaseBinding: catalog.binding, envelope: envelope(input.publicKey), payloadUrl });
+        const { catalog, signature, envelope, manifest, manifestUrl, payloadUrl } = release();
+        return send({ manifest: { ...manifest, url: manifestUrl }, signature: await signature,
+          binding: catalog.binding, envelope: envelope(input.publicKey), payloadUrl });
       }
       default: throw new Error("Unexpected API route " + path);
     }
@@ -260,11 +262,13 @@ async function mockOrders(page: Page, release: () => ReturnType<typeof publicati
 const dialogFor = (page: Page) => page.getByRole("dialog");
 const close = (dialog: Locator) => dialog.getByRole("button", { name: "关闭付款弹窗" });
 const purchaseTrigger = (page: Page) => page.getByRole("button", { name: "购买并解锁" });
-const readTrigger = (page: Page) => page.getByRole("button", { name: "重新读取", exact: true });
+const readTrigger = (page: Page) => page.locator(".suite-v5-repo-toolbar").getByRole("button", { name: "重新读取", exact: true });
 const recovery = (dialog: Locator) => dialog.getByRole("button", { name: "订单详情与恢复" });
 const downloadLink = (dialog: Locator) => dialog.getByRole("link", { name: "下载", exact: true });
 const redownloadLink = (target: Page | Locator) => target.getByRole("link", { name: "重新下载", exact: true });
 const paymentDetails = (page: Page) => page.getByRole("button", { name: "付款详情", exact: true });
+const repoTab = (page: Page, name: string) => page.getByRole("navigation", { name: "Repository navigation" })
+  .getByRole("link", { name, exact: true });
 const saveReadingKey = (dialog: Locator) => dialog.getByRole("button", { name: "在此浏览器保存读取密钥" });
 const keySavedStatus = (dialog: Locator) => dialog.getByRole("status").filter({ hasText: "密钥已保存在此浏览器" });
 
@@ -325,8 +329,24 @@ test("opens the Suite v5 demo with both the short path and the suite-only URL", 
   for (const path of ["/v5/demo", `/${injectiveOwner}/${repo}?suite=5`]) {
     await page.goto(path);
     await expect(page).toHaveURL(new URL(path, page.url()).href);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(`${injectiveOwner} / ${repo}`);
+    const heading = page.getByRole("heading", { level: 1 });
+    await expect(heading).toContainText(repo);
+    await expect(heading.getByRole("link", { name: injectiveOwner })).toBeVisible();
     await expect(purchaseTrigger(page)).toBeVisible();
+    await expect(repoTab(page, "Code")).toHaveAttribute("aria-current", "page");
+    for (const name of ["Commits", "Refs", "Release"]) {
+      await repoTab(page, name).click();
+      const expected = new URL(path, page.url());
+      expected.searchParams.set("tab", name.toLowerCase());
+      await expect(page).toHaveURL(expected.href);
+      await expect(repoTab(page, name)).toHaveAttribute("aria-current", "page");
+      await expect(purchaseTrigger(page)).toBeVisible();
+      if (name !== "Release") await expect(page.getByRole("heading", { name: "Release locked" })).toBeVisible();
+      await expect(page.getByText(commit, { exact: true })).toHaveCount(0);
+    }
+    await repoTab(page, "Code").click();
+    await expect(page).toHaveURL(new URL(path, page.url()).href);
+    await expect(page.getByRole("button", { name: "docs", exact: true })).toHaveCount(0);
   }
 });
 
@@ -344,10 +364,12 @@ test("shows scoped release notes with copyable code and omits the locked file de
   release.catalog.description = "A testnet release containing the single selected test file.";
   await mockRepository(page, () => release);
   await page.goto(repositoryUrl);
+  await expect(page.getByRole("heading", { name: "Release locked" })).toBeVisible();
+  await repoTab(page, "Release").click();
   const card = page.getByRole("region", { name: "Injective CypherOS Payment System" });
   const notes = card.getByRole("region", { name: "Release notes" });
 
-  await expect(card.getByText("Release", { exact: true })).toBeVisible();
+  await expect(card).toBeVisible();
   await expect(card.getByText(release.catalog.title, { exact: true })).toHaveCount(0);
   await expect(notes).toHaveCount(0);
   await expect(card).not.toContainText(/selected files?|SHA-256|Source commit/);
@@ -474,6 +496,16 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   await expect(redownloadLink(page).locator("svg")).toHaveCount(0);
   expect(await buttonSize(redownloadLink(page))).toEqual(await buttonSize(paymentDetails(page)));
   const walletRequests = await page.evaluate(() => (window as any).checkoutFixture.requests);
+  await page.getByRole("button", { name: "docs", exact: true }).click();
+  await page.getByRole("button", { name: files[0].path.slice("docs/".length), exact: true }).click();
+  await expect(page.getByLabel("File contents")).toHaveText(files[0].bytes.toString().trim());
+  await repoTab(page, "Commits").click();
+  await expect(page.getByRole("table", { name: "Release commit" })).toContainText(commit);
+  await repoTab(page, "Refs").click();
+  await expect(page.getByRole("table", { name: "Default branch" })).toContainText("refs/heads/main");
+  await expect(page.getByRole("table", { name: "Default branch" })).toContainText(branchTip);
+  await repoTab(page, "Release").click();
+  await expect(page.getByRole("region", { name: "Fixture Release" })).toContainText("fixture.tar");
   const expectRedownload = async (link: Locator) => {
     const result = page.waitForEvent("download");
     await link.click();
@@ -492,10 +524,14 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   expect(await page.evaluate(() => (window as any).fixturePayments)).toBe(1);
 
   await page.reload();
+  await repoTab(page, "Code").click();
+  await expect(page.getByText("Sign with your wallet to reopen this Release.")).toBeVisible();
   await readTrigger(page).click();
   requests.length = 0;
   await dialogFor(page).getByRole("button", { name: "重新读取" }).click();
   await expect(downloadLink(dialogFor(page))).toBeVisible();
+  await close(dialogFor(page)).click();
+  await expect(page.getByRole("button", { name: "docs", exact: true })).toBeVisible();
   expect(requests).toEqual(["challenge", "access"]);
   expect(await page.evaluate(() => (window as any).fixturePayments)).toBeUndefined();
   expect(await page.evaluate(() => (window as any).checkoutFixture.requests)).not.toContain("eth_sendTransaction");
@@ -584,6 +620,10 @@ test.describe("mobile checkout", () => {
     await expect(dialog).toBeHidden();
     await expect(redownloadLink(page)).toBeVisible();
     expect(await buttonSize(redownloadLink(page))).toEqual(await buttonSize(paymentDetails(page)));
+    await page.getByRole("button", { name: "docs", exact: true }).tap();
+    await page.getByRole("button", { name: files[0].path.slice("docs/".length), exact: true }).tap();
+    await expect(page.getByLabel("File contents")).toHaveText(files[0].bytes.toString().trim());
+    expect(await page.locator(".suite-v5-page").evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
     await paymentDetails(page).click();
     await expect(redownloadLink(dialog)).toBeVisible();
     await expect(dialog.getByRole("heading", { name: "读取密钥", exact: true })).toHaveCount(0);
@@ -626,16 +666,23 @@ test.describe("mobile checkout", () => {
     await expect(redownloadLink(dialog)).toHaveCount(0);
     await expect(dialog.getByText("付款已核验")).toHaveCount(0);
     await expect(dialog.getByRole("button", { name: "生成读取密钥" })).toBeEnabled();
+    await close(dialog).tap();
+    await expect(page.getByRole("heading", { name: "Release locked" })).toBeVisible();
     await page.evaluate((buyer) => (window as any).checkoutFixture.setAccount(buyer), buyer);
+    await readTrigger(page).click();
     await expect(dialog.getByRole("button", { name: "重新读取" })).toBeEnabled();
+    await dialog.getByRole("button", { name: "重新读取" }).click();
+    await expect(downloadLink(dialog)).toBeVisible();
     await page.evaluate(() => (window as any).checkoutFixture.setChain("0x1"));
     await expect(dialog.getByRole("button", { name: "切换到链 1439" })).toBeEnabled();
     await expect(dialog.getByRole("button", { name: "重新读取" })).toHaveCount(0);
+    await close(dialog).tap();
+    await expect(page.getByRole("heading", { name: "Release locked" })).toBeVisible();
     await page.evaluate(() => (window as any).checkoutFixture.setChain("0x59f"));
-    await expect(dialog.getByRole("button", { name: "重新读取" })).toBeEnabled();
-    await close(dialog).click();
+    await expect(readTrigger(page)).toBeEnabled();
     release = publication("e".repeat(32));
     await page.reload();
+    await expect(page.getByRole("heading", { name: "Release locked" })).toBeVisible();
     await purchaseTrigger(page).click();
     await expect(dialog.getByRole("button", { name: "生成读取密钥" })).toBeEnabled();
     await expect(downloadLink(dialog)).toHaveCount(0);

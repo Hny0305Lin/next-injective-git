@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { createReleaseArchive } from './release-archive.mjs';
 import { authorize, encryptionIdentity, hash, maxBytes, openResource, post } from './reader.mjs';
+import { releaseRepositoryBinding } from './release-publication.mjs';
 import { ownerPath, profileKind, stableReleaseOrigin } from './paid-profile.mjs';
 import { subscriptionKind, subscriptionTerms } from './subscription.mjs';
 import { workspaceTerms } from './workspace-crypto.mjs';
@@ -109,12 +110,7 @@ export async function makeFixedRelease(directory, publicProfile, metadata, payme
       typeof metadata?.description !== 'string' || metadata.description.length > 1000 ||
       (metadata.filename !== undefined && (typeof metadata.filename !== 'string' ||
         !/^[A-Za-z0-9._-]{1,100}$/.test(metadata.filename))) ||
-      binding?.schema !== 1 || binding.chainId !== 1439 ||
-      binding.directory !== publicProfile?.directory?.toLowerCase() ||
-      !/^0x[0-9a-f]{64}$/.test(binding.repositoryId ?? '') ||
-      !/^0x[0-9a-f]{40}$/.test(binding.repositoryOwner ?? '') ||
-      typeof binding.repositoryName !== 'string' || !/^[A-Za-z0-9._-]{1,100}$/.test(binding.repositoryName) ||
-      !/^[a-f0-9]{40}$/.test(binding.sourceCommit ?? '') || !Array.isArray(binding.files) ||
+      !/^[a-f0-9]{40}$/.test(binding?.sourceCommit ?? '') || !Array.isArray(binding.files) ||
       binding.files.length < 1 || binding.files.length > 100 ||
       binding.files.some((file) => !file || typeof file.path !== 'string' || !file.path ||
         !/^[a-f0-9]{64}$/.test(file.sha256 ?? '') || !/^[a-f0-9]{40}$/.test(file.gitBlobOid ?? '')) ||
@@ -148,6 +144,7 @@ export async function makeFixedRelease(directory, publicProfile, metadata, payme
     chainId: publicProfile.chainId, directory: publicProfile.directory.toLowerCase(),
     ...(publicProfile.apiBase ? { apiBase: publicProfile.apiBase } : {}),
     publisher: publisher.address.toLowerCase(), objectOrigin: storage?.origin };
+  const publicBinding = releaseRepositoryBinding(profile, binding);
   const serviceDirectory = join(directory, 'service');
   mkdirSync(directory, { mode: 0o700 });
   const { publishFixedRelease } = await import('./publisher.mjs');
@@ -156,7 +153,7 @@ export async function makeFixedRelease(directory, publicProfile, metadata, payme
   const payment = validatePaymentConfig(paymentConfig.payment, offer);
   const catalog = { release: { kind: 'fixed-release', resource: record.resource, digest: offer.digest,
     title: metadata.title.trim(), description: metadata.description, filename: metadata.filename ?? 'source.tar',
-    manifest: { sha256: offer.digest, size: record.manifest.size }, signature: record.signature, binding } };
+    signature: record.signature, binding: publicBinding } };
   const config = { profile, catalog, accounts: {}, invites: [], resources: { [record.resource]: record }, offer, verifier, payment, storage };
   writeJSON(join(serviceDirectory, 'service.json'), config);
   writeJSON(join(directory, 'seller.json'), { profile, offer, publisherKey, contentKey, payment,

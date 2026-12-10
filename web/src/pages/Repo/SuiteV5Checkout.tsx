@@ -30,7 +30,8 @@ type Checkout = ReturnType<typeof createReleaseCheckout>;
 type Check = () => void;
 type Action = (flow: Checkout, wallet: ReleaseSigner, check: Check) => Promise<void>;
 type CheckoutIssue = { message: string; code: string; id: string };
-type VerifiedDownload = { url: string; digest: string; size: number; files: VerifiedArchiveFile[]; redownload: boolean };
+export type VerifiedReleaseArchive = { blob: Blob; files: VerifiedArchiveFile[]; sourceCommit: string };
+type VerifiedDownload = VerifiedReleaseArchive & { url: string; digest: string; size: number; redownload: boolean };
 
 const keyFilename = "igit-v5-reading-key.json";
 const transactionHash = /^0x[0-9a-fA-F]{64}$/;
@@ -140,7 +141,12 @@ function ReceiptLink({ href, children }: { href: string; children: string }) {
   );
 }
 
-export function SuiteV5Checkout({ profile, release, evmExplorer }: { profile: CheckoutProfile; release: Release; evmExplorer: string }) {
+export function SuiteV5Checkout({ profile, release, evmExplorer, renderPage }: {
+  profile: CheckoutProfile;
+  release: Release;
+  evmExplorer: string;
+  renderPage: (actions: ReactNode, archive: VerifiedReleaseArchive | null, paid: boolean) => ReactNode;
+}) {
   const { connected, provider, connecting, cancelWalletConnect, disconnect } = useWallet();
   const account = connected?.ethAddress.toLowerCase();
   const chain = connected?.chainId;
@@ -453,12 +459,13 @@ export function SuiteV5Checkout({ profile, release, evmExplorer }: { profile: Ch
             };
             setConfirmation(message);
           }),
-          onDownload: (payload, digest, automatic, files) => {
+          onDownload: (payload, digest, automatic, files, sourceCommit) => {
             check();
             clearDownload();
-            const url = URL.createObjectURL(new Blob([payload], { type: "application/x-tar" }));
+            const blob = new Blob([payload], { type: "application/x-tar" });
+            const url = URL.createObjectURL(blob);
             downloadUrl.current = url;
-            setDownload({ url, digest, size: payload.byteLength, files, redownload: false });
+            setDownload({ blob, url, digest, size: blob.size, files, sourceCommit, redownload: false });
             setStatus("已验证归档和文件清单。");
             if (automatic) {
               const link = document.createElement("a");
@@ -542,7 +549,7 @@ export function SuiteV5Checkout({ profile, release, evmExplorer }: { profile: Ch
   const summaryBlock = orderSummary?.receipt?.block;
   const walletLabel = connected ? connected.label + " · " + truncateAddress(connected.ethAddress) : "尚未连接钱包";
 
-  return (
+  const actions = (
     <Dialog open={open} disablePointerDismissal onOpenChange={(next, details) => {
       if (next || details.reason === "close-press") changeOpen(next);
       else details.cancel();
@@ -760,4 +767,5 @@ export function SuiteV5Checkout({ profile, release, evmExplorer }: { profile: Ch
       </DialogContent>
     </Dialog>
   );
+  return renderPage(actions, download, paid);
 }

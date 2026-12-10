@@ -13,7 +13,7 @@ import { encodeAbiParameters, encodeEventTopics, keccak256, parseAbiItem } from 
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { makeFixedRelease } from './cli.mjs';
 import { cypherosAssets } from './cypheros.mjs';
-import { authorize, decode, encryptionIdentity, hash, openResource, post, readMessage } from './reader.mjs';
+import { authorize, decode, encryptionIdentity, hash, openResource, post, publisherMessage, readMessage } from './reader.mjs';
 import { settlementMessage } from './paid-profile.mjs';
 import { start } from './service.mjs';
 import { attestPayment, privateTransferAddress } from './verify-cypheros.mjs';
@@ -84,7 +84,8 @@ test('fixed Release order, buyer-signed CypherOS verification, envelope delivery
     files: [{ path: 'demo-private-test/sale.txt', sha256: createHash('sha256').update(sale).digest('hex'),
       gitBlobOid: createHash('sha1').update(`blob ${sale.length}\0`).update(sale).digest('hex') }] };
   await makeFixedRelease(state, publicProfile,
-    { title: 'Suite v5 test release', description: 'Encrypted fixed release fixture', filename: 'source.tar', binding },
+    { title: 'Suite v5 test release', description: 'A testnet release containing the single selected test file.',
+      filename: 'source.tar', binding },
     paymentConfig, payload);
 
   const serviceDirectory = join(state, 'service');
@@ -123,7 +124,19 @@ test('fixed Release order, buyer-signed CypherOS verification, envelope delivery
 
   const profile = config.profile;
   const resource = config.offer.resource;
-  assert.equal((await fetch(profile.origin + '/release/')).status, 200);
+  const record = config.resources[resource];
+  const listing = async () => (await (await fetch(profile.origin + '/catalog')).json()).release;
+  const publication = await listing();
+  assert.equal(publication.digest, config.offer.digest);
+  assert.equal(publication.description, '');
+  assert.equal(Object.hasOwn(publication, 'manifest'), false);
+  assert.equal(Object.hasOwn(publication.binding, 'files'), false);
+  assert.equal(Object.hasOwn(publication.binding, 'sourceCommit'), false);
+  assert.equal(Object.hasOwn(record, 'releaseBinding'), false);
+  const releasePage = await fetch(profile.origin + '/release/');
+  assert.equal(releasePage.status, 200);
+  const bootstrap = (await releasePage.text()).match(/id="suite-v5-bootstrap" type="application\/json">([^<]+)<\/script>/)[1];
+  assert.deepEqual(JSON.parse(bootstrap).release, publication);
   assert.equal(service.orders.db.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
   const health = await fetch(profile.origin + '/health');
   assert.equal(health.status, 200);
@@ -359,14 +372,28 @@ test('fixed Release order, buyer-signed CypherOS verification, envelope delivery
   await assert.rejects(submit(transaction, invalidSignature), /signature is invalid/);
 
   await service.close();
-  service = await start(serviceDirectory, config, { paymentVerifier: (seller, order, hash) => {
+  const legacyPublisher = privateKeyToAccount(JSON.parse(readFileSync(join(state, 'seller.json'), 'utf8')).publisherKey);
+  const legacySignature = await legacyPublisher.signMessage({
+    message: publisherMessage(profile, resource, record.manifest, binding),
+  });
+  const legacyConfig = { ...config,
+    catalog: { release: { ...config.catalog.release, signature: legacySignature, binding,
+      manifest: { sha256: record.manifest.sha256, size: record.manifest.size } } },
+    resources: { [resource]: { ...record, signature: legacySignature, releaseBinding: binding } },
+  };
+  service = await start(serviceDirectory, legacyConfig, { paymentVerifier: (seller, order, hash) => {
     assert.equal(hash, recoveryTransaction, 'Settled order must not query RPC');
     return paymentVerifier(seller, order, hash);
   } });
   assert.deepEqual(await submit(), grant);
-  const reopened = await openResource(profile, buyer, identity, resource, { publication: config.catalog.release });
+  assert.deepEqual(await listing(), publication, 'Legacy configuration exposes the same public listing');
+  const access = await authorize(profile, buyer, identity, resource, 'read');
+  assert.equal(Object.hasOwn(access, 'releaseBinding'), false);
+  assert.deepEqual(access.binding, publication.binding);
+  const reopened = await openResource(profile, buyer, identity, resource, { publication });
   assert.equal(reopened.manifest.plaintext.sha256, createHash('sha256').update(payload).digest('hex'));
   assert.deepEqual(Buffer.from(reopened.payload), payload);
+  assert.deepEqual(reopened.files, [{ ...binding.files[0], size: sale.length }]);
   await loadReader();
   const download = page.waitForEvent('download');
   await page.locator('#checkout').click();

@@ -36,6 +36,7 @@ export interface CheckoutOrder extends ReleaseOrder {
 export interface VerifiedArchiveFile {
   path: string;
   size: number;
+  offset: number;
   sha256: string;
   gitBlobOid: string;
 }
@@ -53,8 +54,6 @@ interface VerifiedRelease {
   amount: string;
   filename: string;
   signature: string;
-  manifest: { sha256: string; size: number };
-  binding: object;
 }
 
 type CheckSession = () => void;
@@ -71,7 +70,7 @@ export function createReleaseCheckout(options: {
   requestId: string;
   setStatus(message: string): void;
   showOrder(order: CheckoutOrder): void | Promise<void>;
-  onDownload(payload: Uint8Array<ArrayBuffer>, digest: string, automatic: boolean, files: VerifiedArchiveFile[]): void;
+  onDownload(payload: Uint8Array<ArrayBuffer>, digest: string, automatic: boolean, files: VerifiedArchiveFile[], sourceCommit: string): void;
   confirmPayment(message: string): boolean | Promise<boolean>;
   proofBase?: URL;
 }): {

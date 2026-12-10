@@ -8,6 +8,7 @@ import { verifyMessage } from 'viem';
 import { contextFor, decode, describe, encode, hash, keyAlgorithm, maxBytes, publisherMessage, readMessage } from './reader.mjs';
 import { profileContent, profileEnvelopeMessage, profileKind, releaseEnvelopeMessage } from './paid-profile.mjs';
 import { subscriptionKind, updateContent, updateMessage, subscriptionEnvelopeMessage } from './subscription.mjs';
+import { fixedReleaseMessage } from './release-publication.mjs';
 
 const git = (cwd, args, input) => execFileSync('git', ['-C', cwd, ...args], { input, maxBuffer: maxBytes, windowsHide: true });
 const bytes = (value) => new TextEncoder().encode(JSON.stringify(value));
@@ -51,9 +52,10 @@ async function publish(directory, profile, publisher, payload, metadata, audienc
   }
   raw.fill(0);
   const releaseBinding = metadata.releaseBinding;
-  const signature = await publisher.signMessage({ message: publisherMessage(profile, resource, manifest, releaseBinding) });
+  const signature = await publisher.signMessage({ message: releaseBinding
+    ? fixedReleaseMessage(profile, resource, manifest.sha256, releaseBinding)
+    : publisherMessage(profile, resource, manifest) });
   return { resource, manifest, object: object.id, signature, envelopes,
-    ...(releaseBinding ? { releaseBinding } : {}),
     ...(metadata.kind === subscriptionKind ? { payloadCommitment: { size: object.size, sha256: object.sha256 } } : {}) };
 }
 
@@ -206,7 +208,12 @@ export async function fixtures(directory, profile, actors) {
     const invited = await publish(directory, profile, publisher, pack(workspace, first), gitMeta, { [member]: actors.invited });
     const rotated = await publish(directory, profile, publisher, pack(workspace, next), { ...gitMeta, commit: next },
       { [actors.owner.address]: actors.owner });
-    const release = await publish(directory, profile, publisher, source(workspace, first, [repo, branch, author, email, actors.owner.address, member, buyer, next]), { kind: 'source-tar' }, { [buyer]: actors.other, [member]: actors.invited });
+    const releaseTar = source(workspace, first, [repo, branch, author, email, actors.owner.address, member, buyer, next]);
+    const releaseFile = 'README.md';
+    const release = await publish(directory, profile, publisher, releaseTar, { kind: 'source-tar',
+      files: [{ path: releaseFile, gitBlobOid: git(workspace, ['rev-parse', first + ':' + releaseFile]).toString().trim(),
+        sha256: await hash(git(workspace, ['show', first + ':' + releaseFile])) }],
+    }, { [buyer]: actors.other, [member]: actors.invited });
     const privateFixture = async (mode) => {
       const cwd = mkdtempSync(join(workspace, 'hidden-'));
       const repo = mode === 2 ? 'concealed-river-repository' : 'concealed-canyon-repository';

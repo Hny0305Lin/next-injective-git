@@ -119,20 +119,3 @@ export async function readSuiteV5Repository(
     blockNumber,
   };
 }
-
-export function suiteV5ReleaseMessage(
-  profile: { chainId: number; directory: string },
-  resource: string,
-  manifest: { sha256: string; size: number },
-  binding: unknown,
-): string {
-  return [
-    "igit Suite v5 publication (local experiment)",
-    String(profile.chainId),
-    profile.directory,
-    resource,
-    manifest.sha256,
-    String(manifest.size),
-    JSON.stringify(binding),
-  ].join("\n");
-}
