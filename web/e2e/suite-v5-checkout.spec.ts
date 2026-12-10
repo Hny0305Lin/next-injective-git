@@ -794,6 +794,38 @@ test("WalletConnect lookup can reconnect without submitting an abandoned signatu
   expect(requests).toEqual(["challenge", "challenge", "release-orders", "challenge"]);
 });
 
+test("WalletConnect reconnect stays disabled while the verified download is available", async ({ page }) => {
+  const release = publication();
+  await page.addInitScript(() => {
+    localStorage.setItem("igit-wallet-provider", "walletconnect");
+    Object.assign(window, { fixtureRestoredWalletConnect: { prefix: "" } });
+  });
+  await mockRepository(page, () => release);
+  await mockWalletConnectSdk(page);
+  const { state, requests } = await mockOrders(page, () => release);
+  const key = await encryptionIdentity();
+  Object.assign(state, { key: key.publicKey, status: "settled" });
+  const dialog = await openCheckout(page);
+  const reconnect = dialog.getByRole("button", { name: "重新连接钱包" });
+  await expect(reconnect).toBeEnabled();
+  await importKey(dialog, key);
+  await expect(dialog.getByText("读取密钥已载入。", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "签名查询原订单" }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).fixtureWalletConnect.signatures.length)).toBe(1);
+  await page.evaluate(() => (window as any).fixtureWalletConnect.signatures[0].approve());
+  await expect(reconnect).toBeEnabled();
+  await dialog.getByRole("button", { name: "重新读取" }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).fixtureWalletConnect.signatures.length)).toBe(2);
+  await page.evaluate(() => (window as any).fixtureWalletConnect.signatures[1].approve());
+  await expect(downloadLink(dialog)).toBeEnabled();
+  await expect(reconnect).toBeDisabled();
+  await close(dialog).click();
+  await paymentDetails(page).click();
+  await expect(redownloadLink(dialog)).toBeVisible();
+  await expect(reconnect).toBeDisabled();
+  expect(requests).toEqual(["challenge", "release-orders", "challenge", "access"]);
+});
+
 test("both WalletConnect entries cancel, immediately reopen, isolate late approvals and reuse valid sessions", async ({ page }) => {
   const release = publication();
   await mockRepository(page, () => release);

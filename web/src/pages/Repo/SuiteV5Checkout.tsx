@@ -571,7 +571,8 @@ export function SuiteV5Checkout({ profile, release, evmExplorer }: { profile: Ch
                   <WalletCards size={18} aria-hidden /><span>{walletLabel}</span>
                   {chain !== profile.chainId && <span className="text-muted-foreground">网络不匹配</span>}
                   {connected.id === WALLETCONNECT_ID && <Button variant="ghost" size="sm"
-                    className="ms-auto" disabled={busy && !walletLookup.current} onClick={reconnectPaymentWallet}>重新连接钱包</Button>}
+                    className="ms-auto" disabled={Boolean(download) || (busy && !walletLookup.current)}
+                    onClick={reconnectPaymentWallet}>重新连接钱包</Button>}
                 </div>
               ) : (
                 <Button variant="outline" className="suite-v5-wallet-summary" onClick={choosePaymentWallet} disabled={busy || connecting}>
