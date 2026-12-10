@@ -158,10 +158,10 @@ function makeNote(value, point) {
   return { value, point, salt, commitment: poseidon4([value, salt, ...point]) };
 }
 
-async function prove(circuit, input, update) {
+async function prove(circuit, input, update, proofBase = new URL('./proof/', document.baseURI)) {
   update('正在生成 CypherOS 零知识证明…');
   const [wasm, zkey] = await releaseStep('PROOF-ARTIFACTS', () => Promise.all(proofFiles[circuit].map(async ([name, length, digest]) => {
-    const response = await fetch(new URL('./proof/' + name, document.baseURI), {
+    const response = await fetch(new URL(name, proofBase), {
       credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(90_000),
     });
     if (!response.ok) throw Object.assign(new Error('Proof download failed'), { status: response.status });
@@ -184,7 +184,7 @@ const outputInputs = (notes) => ({
   outputSalts: notes.map(note => note.salt), outputOwnerPublicKeys: notes.map(note => note.point),
 });
 
-export async function preparePayment(order, key, pool, update) {
+export async function preparePayment(order, key, pool, update, proofBase) {
   const amount = BigInt(order.amount);
   const { tree, root, notes } = pool;
   const inputs = notes.slice(0, 2);
@@ -204,7 +204,7 @@ export async function preparePayment(order, key, pool, update) {
     nullifiers, inputCommitments: inputs.map(note => note.commitment), inputValues: inputs.map(note => note.value),
     inputSalts: inputs.map(note => note.salt), inputOwnerPrivateKey: key.scalar, enabled,
     ...outputInputs(outputs), encryptionNonce: nonce, ecdhPrivateKey: ephemeral, root: root.bigInt(), merkleProof,
-  }, update);
+  }, update, proofBase);
   const proof = encodeAbiParameters([uint, uint, { type: 'uint256[2]' }, { type: 'uint256[]' }, proofType],
     [root.bigInt(), nonce, signals.slice(0, 2), signals.slice(2, 10), points]);
   const commitments = outputs.map(note => note.commitment);
@@ -255,9 +255,9 @@ function encryptDeposit(key, note) {
   return [...mulPointEscalar(Base8, ephemeral), nonce, ...ciphertext, poseidon4([initial[0], ...ciphertext], 4)[1]];
 }
 
-export async function prepareDeposit(key, amount, update) {
+export async function prepareDeposit(key, amount, update, proofBase) {
   const notes = [makeNote(amount, key.point), makeNote(0n, key.point)];
-  const { points } = await prove('deposit', outputInputs(notes), update);
+  const { points } = await prove('deposit', outputInputs(notes), update, proofBase);
   const data = '0x5a310002' + notes.flatMap(note => encryptDeposit(key, note))
     .map(value => toHex(value, { size: 32 }).slice(2)).join('');
   return { commitment: String(notes[0].commitment), args: [amount, notes.map(note => note.commitment),
@@ -288,10 +288,10 @@ export async function sendFunding(wallet, tx, check, beforeSend = () => {}) {
   check();
   await beforeSend();
   check();
-  const transaction = await releaseStep('WALLET-FUNDING', () => globalThis.ethereum.request({ method: 'eth_sendTransaction', params: [{
+  const transaction = await releaseStep('WALLET-FUNDING', () => wallet.sendTransaction({
     from: wallet.address, to: address, data, value: toHex(value ?? 0n), gas: toHex(gas * 12n / 10n),
     gasPrice: toHex(price > 160000000n ? price : 160000000n), type: '0x0', chainId: '0x59f',
-  }] }));
+  }));
   if (!/^0x[0-9a-f]{64}$/.test(transaction ?? '')) throw new Error('钱包尚未返回交易哈希。');
   return transaction;
 }

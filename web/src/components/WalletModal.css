@@ -262,7 +262,7 @@
 }
 
 @media (max-width: 600px) {
-  .walletconnect-entry {
+  .wallet-modal .walletconnect-entry {
     display: none;
   }
 }

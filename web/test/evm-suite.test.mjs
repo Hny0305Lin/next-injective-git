@@ -1060,9 +1060,9 @@ test("wallet chain IDs accept numeric WalletConnect responses and hex injected r
   assert.equal(await walletChainId({ request: async () => "0x59f" }), 1439n);
 });
 
-test("WalletConnect QR entry is hidden at the existing mobile breakpoint", async () => {
+test("the standalone wallet picker keeps its existing mobile breakpoint", async () => {
   const styles = await readFile(new URL("../src/components/WalletModal.css", import.meta.url), "utf8");
-  assert.match(styles, /@media \(max-width: 600px\)[\s\S]*?\.walletconnect-entry\s*\{\s*display: none;/);
+  assert.match(styles, /@media \(max-width: 600px\)[\s\S]*?\.wallet-modal \.walletconnect-entry\s*\{\s*display: none;/);
 });
 
 test("WalletConnect brand icon is bundled for offline rendering", async () => {

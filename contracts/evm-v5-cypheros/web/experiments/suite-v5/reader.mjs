@@ -58,6 +58,7 @@ export async function post(profileOrOrigin, route, body, requestId) {
   if (requestId) headers['X-Request-ID'] = requestId;
   const response = await fetch(new URL(apiBase + '/api/' + route, origin), {
     method: 'POST', headers, body: JSON.stringify(body), cache: 'no-store', redirect: 'error',
+    signal: AbortSignal.timeout(65_000),
   });
   if (!response.ok) {
     const result = await response.json().catch(() => ({}));

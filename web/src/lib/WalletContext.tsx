@@ -98,7 +98,7 @@ function formatWalletConnectError(cause: unknown): string {
   return "WalletConnect pairing failed. The wallet may not support Injective EVM testnet (chain 1439).";
 }
 
-function listen(
+export function listenWalletEvent(
   provider: Eip1193,
   event: string,
   listener: (...args: unknown[]) => void,
@@ -439,9 +439,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       if (sameSession()) clearSession(true);
     };
     const cleanups = [
-      listen(provider, "accountsChanged", onAccountsChanged),
-      listen(provider, "chainChanged", onChainChanged),
-      listen(provider, "disconnect", onDisconnect),
+      listenWalletEvent(provider, "accountsChanged", onAccountsChanged),
+      listenWalletEvent(provider, "chainChanged", onChainChanged),
+      listenWalletEvent(provider, "disconnect", onDisconnect),
     ];
     return () => cleanups.forEach((cleanup) => cleanup());
   }, [adoptAccount, clearSession, connected, restoreConnection, restoreWalletConnectConnection, syncChain]);

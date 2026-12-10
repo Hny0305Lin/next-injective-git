@@ -36,6 +36,14 @@ const authorizationErrors = new Map([
   ['CHALLENGE_MISMATCH', '授权请求与当前 Release 不匹配。请刷新仓库页后重试。'],
   ['WALLET_SIGNATURE_MISMATCH', '签名账户与当前钱包地址不匹配。请切回原钱包后重试。'],
   ['INVALID_SIGNATURE', '钱包返回的签名无效。请用原钱包重新确认。'],
+  ['READING_KEY_MISMATCH', '此钱包已有订单。请载入原读取密钥，或在恢复订单中用原钱包换钥。'],
+  ['PAYMENT_AMOUNT_MISMATCH', '原交易的付款金额与订单不匹配。请核对订单详情和原交易，避免重复付款。'],
+  ['PAYMENT_EVENT_MISMATCH', '原交易的收款方或付款事件与订单不匹配。请核对订单详情，避免重复付款。'],
+  ['PAYMENT_TRANSACTION_CONFLICT', '服务已记录另一笔交易。请恢复原订单并核验已记录的交易。'],
+  ['PAYMENT_UNFINALIZED', '付款仍在等待链上最终确认。请稍后查询原交易。'],
+  ['PAYMENT_RPC_TIMEOUT', '链上查询超时。请稍后核验同一笔原交易。'],
+  ['PAYMENT_PENDING', '付款仍在等待链上确认。请稍后查询原交易。'],
+  ['PAYMENT_REVERTED', '链上付款已回滚。请再次恢复原订单以检查可重试状态。'],
 ]);
 
 export class ReleaseIssue extends Error {

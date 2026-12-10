@@ -1,14 +1,17 @@
 import { useEffect, useState } from "react";
 import { Icon as IconifyIcon } from "@iconify/react/offline";
-import { ArrowLeft, CircleAlert, ExternalLink, LoaderCircle, QrCode, X } from "lucide-react";
+import { CircleAlert, ExternalLink, LoaderCircle, QrCode } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { isWalletInstalled, subscribeWalletProviders, SUPPORTED_WALLETS } from "../lib/wallet";
 import { useWallet } from "../lib/WalletContext";
 import "../lib/wallet-icons";
+import { Alert, AlertDescription } from "./ui/alert";
+import { Button } from "./ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import "./WalletModal.css";
 
 // A compact injected EVM wallet picker for Suite transactions.
-export function WalletModal({ onClose }: { onClose: () => void }) {
+export function WalletOptions({ onConnected: onClose }: { onConnected: () => void }) {
   const {
     connect,
     connectWalletConnect,
@@ -23,6 +26,8 @@ export function WalletModal({ onClose }: { onClose: () => void }) {
   const [scanComplete, setScanComplete] = useState(false);
   const [showWalletConnect, setShowWalletConnect] = useState(false);
 
+  const [connectionId, setConnectionId] = useState("");
+
   const close = () => {
     // Cancellation is a no-op when no pairing is active and avoids a stale
     // render allowing a just-started pairing to outlive the dialog.
@@ -32,6 +37,7 @@ export function WalletModal({ onClose }: { onClose: () => void }) {
   };
 
   const openWalletConnect = () => {
+    setConnectionId(crypto.randomUUID());
     setShowWalletConnect(true);
     void connectWalletConnect().then((ok) => {
       if (ok) close();
@@ -58,46 +64,10 @@ export function WalletModal({ onClose }: { onClose: () => void }) {
     };
   }, []);
 
-  // close on Escape
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [walletConnectPairing, onClose, cancelWalletConnect]);
-
-  useEffect(() => {
-    const { body, documentElement } = document;
-    const previousOverflow = body.style.overflow;
-    const previousPaddingRight = body.style.paddingRight;
-    const scrollbarWidth = window.innerWidth - documentElement.clientWidth;
-
-    body.style.overflow = "hidden";
-    if (scrollbarWidth > 0) body.style.paddingRight = `${scrollbarWidth}px`;
-
-    return () => {
-      body.style.overflow = previousOverflow;
-      body.style.paddingRight = previousPaddingRight;
-    };
-  }, []);
+  useEffect(() => () => cancelWalletConnect(), [cancelWalletConnect]);
 
   return (
-    <div className="modal-overlay" onClick={close}>
-      <div className="modal wallet-modal" role="dialog" aria-modal="true" aria-labelledby="wallet-modal-title" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-head">
-          <div className="wallet-modal-title-wrap">
-            {showWalletConnect && (
-              <button className="modal-back" onClick={() => { cancelWalletConnect(); setShowWalletConnect(false); }} aria-label="Back to wallet list" title="Back">
-                <ArrowLeft size={15} />
-              </button>
-            )}
-            <b id="wallet-modal-title">{showWalletConnect ? "Use WalletConnect" : "Connect a wallet"}</b>
-          </div>
-          <button className="modal-x" onClick={close} aria-label="Close wallet dialog" title="Close">
-            <X size={16} />
-          </button>
-        </div>
+    <div>
         {showWalletConnect ? (
           <div className="walletconnect-panel">
             <div className="walletconnect-copy">
@@ -107,7 +77,7 @@ export function WalletModal({ onClose }: { onClose: () => void }) {
             </div>
             <div className="walletconnect-qr" aria-live="polite">
               {walletConnectUri ? (
-                <QRCodeSVG value={walletConnectUri} size={216} level="M" includeMargin />
+                <QRCodeSVG value={walletConnectUri} size={216} level="M" marginSize={4} title="WalletConnect pairing QR code" />
               ) : walletConnectPairing ? (
                 <div className="walletconnect-loading"><LoaderCircle size={28} className="spin" /><span>Waiting for a secure pairing code…</span></div>
               ) : (
@@ -118,8 +88,8 @@ export function WalletModal({ onClose }: { onClose: () => void }) {
               <CircleAlert size={15} />
               <span>Keplr Mobile does not currently list chain 1439 for EVM WalletConnect, so this QR cannot connect in Keplr.</span>
             </div>
-            {walletConnectPairing && <button className="walletconnect-cancel" onClick={() => { cancelWalletConnect(); setShowWalletConnect(false); }}>Cancel pairing</button>}
-            {error && <div className="error" role="alert">{error}</div>}
+            <Button variant="outline" onClick={() => { cancelWalletConnect(); setShowWalletConnect(false); }}>{walletConnectPairing ? "Cancel pairing" : "Back to wallets"}</Button>
+            {error && connectionId && <Alert variant="destructive"><AlertDescription>{error} · Request ID {connectionId}</AlertDescription></Alert>}
           </div>
         ) : (
           <>
@@ -127,7 +97,8 @@ export function WalletModal({ onClose }: { onClose: () => void }) {
               Connect an EVM wallet on Igit to interact with the network.
             </div>
             <div className="walletconnect-entry">
-              <button
+              <Button
+                variant="outline"
                 className="walletconnect-trigger"
                 onClick={openWalletConnect}
                 disabled={!walletConnectConfigured || connecting}
@@ -136,7 +107,7 @@ export function WalletModal({ onClose }: { onClose: () => void }) {
                 <QrCode size={17} />
                 <IconifyIcon className="walletconnect-trigger-brand" icon="thesvg-color:walletconnect" width={20} height={20} aria-hidden="true" />
                 <span>Scan with WalletConnect</span>
-              </button>
+              </Button>
               {!walletConnectConfigured && <span className="walletconnect-config muted">WalletConnect is not configured for this site.</span>}
             </div>
             {scanComplete && !Object.values(installed).some(Boolean) && (
@@ -158,15 +129,16 @@ export function WalletModal({ onClose }: { onClose: () => void }) {
                       <span className="wallet-kind muted">EVM</span>
                     </span>
                     {ok ? (
-                      <button
-                        className="wallet-connect"
+                      <Button
+                        aria-label={`Connect ${w.label}`}
                         disabled={connecting}
                         onClick={async () => {
+                          setConnectionId(crypto.randomUUID());
                           if (await connect(w.id)) close();
                         }}
                       >
                         {connecting ? "…" : "Connect"}
-                      </button>
+                      </Button>
                     ) : (
                       <a className="wallet-install" href={w.installUrl} target="_blank" rel="noreferrer">
                         Install <ExternalLink size={13} />
@@ -176,10 +148,21 @@ export function WalletModal({ onClose }: { onClose: () => void }) {
                 );
               })}
             </div>
-            {error && <div className="error" style={{ margin: "0 16px 12px" }}>{error}</div>}
+            {error && connectionId && <Alert variant="destructive"><AlertDescription>{error} · Request ID {connectionId}</AlertDescription></Alert>}
           </>
         )}
-      </div>
     </div>
+  );
+}
+
+export function WalletModal({ onClose }: { onClose: () => void }) {
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="wallet-modal sm:max-w-md">
+        <DialogTitle>Connect a wallet</DialogTitle>
+        <DialogDescription className="sr-only">Select an EVM wallet or pair a mobile wallet with WalletConnect.</DialogDescription>
+        <WalletOptions onConnected={onClose} />
+      </DialogContent>
+    </Dialog>
   );
 }

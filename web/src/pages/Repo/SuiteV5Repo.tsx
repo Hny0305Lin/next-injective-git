@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { ExternalLink, LockKeyhole, PackageCheck, X } from "lucide-react";
+import { ExternalLink, LockKeyhole, PackageCheck } from "lucide-react";
 import { loadConfig, networkProfile } from "../../lib/profile";
 import { readSuiteV5Repository, suiteV5ReleaseMessage, type SuiteV5Repository } from "../../lib/suite-v5";
 import { toInjectiveAddress } from "../../lib/address";
 import { formatError } from "../../lib/errors";
+import { SuiteV5Checkout } from "./SuiteV5Checkout";
+import type { CheckoutProfile } from "../../../../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-checkout.mjs";
 import "./suite-v5.css";
 
 interface FixedReleaseBinding {
@@ -29,18 +31,6 @@ interface FixedReleaseCatalog {
   signature: `0x${string}`;
   manifest: { sha256: string; size: number };
   binding: FixedReleaseBinding;
-}
-
-interface ReleaseProfile {
-  version: number;
-  origin: string;
-  apiBase: string;
-  webOrigin: string;
-  chainId: number;
-  directory: string;
-  publisher: `0x${string}`;
-  objectOrigin: string;
-  cypherosTestnet: boolean;
 }
 
 const siteOrigin = "https://www.igit.xyz";
@@ -82,19 +72,9 @@ export default function SuiteV5Repo() {
     (item) => item.address.toLowerCase() === directoryInput.toLowerCase(),
   )?.address;
   const [repository, setRepository] = useState<SuiteV5Repository | null>(null);
-  const [release, setRelease] = useState<FixedReleaseCatalog | null>(null);
+  const [release, setRelease] = useState<{ catalog: FixedReleaseCatalog; profile: CheckoutProfile } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const checkoutDialog = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    const dialog = checkoutDialog.current;
-    if (!dialog) return;
-    if (checkoutOpen && !dialog.open) dialog.showModal();
-    if (!checkoutOpen && dialog.open) dialog.close();
-  }, [checkoutOpen]);
-
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -116,7 +96,7 @@ export default function SuiteV5Repo() {
         ]);
         if (!profileResponse.ok || !catalogResponse.ok) throw new Error("The fixed Release service is unavailable.");
         const [serviceProfile, catalog] = await Promise.all([
-          profileResponse.json() as Promise<ReleaseProfile>,
+          profileResponse.json() as Promise<CheckoutProfile>,
           catalogResponse.json() as Promise<{ release?: FixedReleaseCatalog }>,
         ]);
         const listed = catalog.release;
@@ -126,7 +106,9 @@ export default function SuiteV5Repo() {
             serviceProfile.webOrigin !== siteOrigin ||
             !serviceProfile.cypherosTestnet || !/^https:\/\/[a-f0-9]{32}\.r2\.cloudflarestorage\.com$/.test(serviceProfile.objectOrigin) ||
             listed.kind !== "fixed-release" || listed.amount !== expectedPrice || listed.digest !== listed.manifest?.sha256 ||
-            listed.manifest?.size < 1 || !/^[a-f0-9]{32}$/.test(listed.resource) ||
+            !Number.isSafeInteger(listed.manifest?.size) || listed.manifest.size < 1 ||
+            !/^[a-f0-9]{64}$/.test(listed.digest) || !/^[A-Za-z0-9._-]{1,100}$/.test(listed.filename) ||
+            !/^0x[0-9a-f]{40}$/.test(serviceProfile.publisher) || !/^[a-f0-9]{32}$/.test(listed.resource) ||
             !matchesBinding(listed.binding, resolved)) {
           throw new Error("The fixed Release is not bound to this Suite v5 repository.");
         }
@@ -137,7 +119,7 @@ export default function SuiteV5Repo() {
           message: suiteV5ReleaseMessage(serviceProfile, listed.resource, listed.manifest, listed.binding),
         });
         if (!validSignature) throw new Error("The fixed Release signature is invalid.");
-        if (!cancelled) setRelease(listed);
+        if (!cancelled) setRelease({ catalog: listed, profile: serviceProfile });
       } catch (reason) {
         if (!cancelled) setError(formatError(reason));
       } finally {
@@ -153,7 +135,7 @@ export default function SuiteV5Repo() {
     return <section className="suite-v5-page suite-v5-error" role="alert">{error || "Repository could not be verified."}</section>;
   }
 
-  const frameReady = release && validReleaseOrigin(releaseApiOrigin);
+  const catalog = release?.catalog;
   return (
     <div className="suite-v5-page">
       <header className="suite-v5-repo-head">
@@ -181,62 +163,31 @@ export default function SuiteV5Repo() {
           : "The fixed Release API has not been configured for this deployment."}
       </span></section>}
 
-      {release && frameReady && (
+      {release && catalog && (
         <section className="suite-v5-release-card" aria-labelledby="suite-v5-release-title">
           <div className="suite-v5-release-summary">
             <div>
               <div className="suite-v5-eyebrow"><PackageCheck size={14} /> Fixed Release</div>
-              <h2 id="suite-v5-release-title">{release.title}</h2>
-              <p>{release.description}</p>
+              <h2 id="suite-v5-release-title">{catalog.title}</h2>
+              <p>{catalog.description}</p>
               <div className="suite-v5-release-version">
-                <span>Source commit <code>{release.binding.sourceCommit}</code></span>
-                <span>{release.binding.files.length} selected {release.binding.files.length === 1 ? "file" : "files"}</span>
+                <span>Source commit <code>{catalog.binding.sourceCommit}</code></span>
+                <span>{catalog.binding.files.length} selected {catalog.binding.files.length === 1 ? "file" : "files"}</span>
               </div>
             </div>
             <b className="suite-v5-price">0.1 WINJ</b>
           </div>
           <ul className="suite-v5-file-list">
-            {release.binding.files.map((file) => (
+            {catalog.binding.files.map((file) => (
               <li key={file.path}><code>{file.path}</code><code>SHA-256 {file.sha256}</code></li>
             ))}
           </ul>
           <div className="suite-v5-purchase-action">
-            <span>付款、核销和下载会在此仓库页的弹窗中完成。</span>
-            <button className="primary" type="button" onClick={() => setCheckoutOpen(true)}>
-              购买并解锁
-            </button>
+            <SuiteV5Checkout key={catalog.digest} profile={release.profile} release={catalog} />
           </div>
         </section>
       )}
 
-      {release && frameReady && (
-        <dialog
-          ref={checkoutDialog}
-          className="suite-v5-checkout-dialog"
-          aria-labelledby="suite-v5-checkout-heading"
-          onCancel={() => setCheckoutOpen(false)}
-          onClose={() => setCheckoutOpen(false)}
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setCheckoutOpen(false);
-          }}
-        >
-          <div className="suite-v5-checkout-dialog-head">
-            <h2 id="suite-v5-checkout-heading">{release.title} · 0.1 WINJ</h2>
-            <button className="suite-v5-checkout-close" type="button" aria-label="关闭购买弹窗" onClick={() => setCheckoutOpen(false)}>
-              <X size={18} />
-            </button>
-          </div>
-          {checkoutOpen && (
-            <iframe
-              className="suite-v5-checkout"
-              title="固定 Release 购买、解锁和下载"
-              src={`${siteOrigin}/suite-v5-release/?resource=${release.resource}&digest=${release.digest}`}
-              referrerPolicy="origin"
-              loading="eager"
-            />
-          )}
-        </dialog>
-      )}
     </div>
   );
 }

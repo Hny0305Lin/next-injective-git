@@ -1,19 +1,29 @@
 import { stringToHex } from 'viem';
+import { ReleaseIssue } from './release-errors.mjs';
 
 export async function browserSigner(profile) {
   const provider = globalThis.ethereum;
   if (!provider) throw new Error('请连接 EVM 钱包');
   const [address] = await provider.request({ method: 'eth_requestAccounts' });
+  return connectedReleaseSigner(profile, provider, address);
+}
+
+export async function connectedReleaseSigner(profile, provider, address, check = () => {}) {
   if (!/^0x[0-9a-fA-F]{40}$/.test(address ?? '')) throw new Error('没有连接钱包');
   const verifyAccount = async () => {
+    check();
     const [current] = await provider.request({ method: 'eth_accounts' });
     if (current?.toLowerCase() !== address.toLowerCase() ||
         Number(await provider.request({ method: 'eth_chainId' })) !== profile.chainId) {
-      throw new Error('钱包地址或网络已变化');
+      throw new ReleaseIssue('WALLET-SESSION-CHANGED', '请切回原订单的钱包和 Injective EVM 测试网（链 1439）。');
     }
+    check();
   };
   await verifyAccount();
-  return { address, verifyAccount, signMessage: async ({ message }) => {
+  return { address, verifyAccount, sendTransaction: (tx) => {
+    check();
+    return provider.request({ method: 'eth_sendTransaction', params: [tx] });
+  }, signMessage: async ({ message }) => {
     await verifyAccount();
     const signature = await provider.request({ method: 'personal_sign', params: [stringToHex(message), address] });
     await verifyAccount();

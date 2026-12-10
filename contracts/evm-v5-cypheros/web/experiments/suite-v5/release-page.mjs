@@ -1,9 +1,10 @@
 import { formatUnits, verifyMessage } from 'viem';
-import { authorize, decode, encryptionIdentity, keyAlgorithm, openResource, post, publisherMessage } from './reader.mjs';
-import { cypherosTestnet, matchesPayment, paymentAsset, validAtomicAmount } from './cypheros.mjs';
-import { releaseOrderID, settlementMessage } from './paid-profile.mjs';
-import { ReleaseIssue, releaseStep, walletErrorCode } from './release-errors.mjs';
-import { browserSigner, downloadJSON, fetchJSON, loadIdentity } from './wallet-browser.mjs';
+import { publisherMessage } from './reader.mjs';
+import { createReleaseCheckout, encryptionIdentity, importReadingKey, readingKeyMarker } from './release-checkout.mjs';
+import { cypherosTestnet, paymentAsset, validAtomicAmount } from './cypheros.mjs';
+import { releaseOrderID } from './paid-profile.mjs';
+import { ReleaseIssue, releaseStep } from './release-errors.mjs';
+import { browserSigner, downloadJSON, fetchJSON } from './wallet-browser.mjs';
 
 const el = (id) => document.getElementById(id);
 const status = el('status');
@@ -19,7 +20,7 @@ let generation = 0;
 let switchingNetwork = false;
 let connectingWallet = false;
 let activeRequestId;
-const readingKeyMarker = () => ['igit-v5-release-key', profile.directory, release.resource].join(':');
+const keyMarker = () => readingKeyMarker(profile, release);
 
 function setBusy(value) {
   working = value;
@@ -109,25 +110,12 @@ function walletChanged() {
   setBusy(working);
 }
 
-function validateOrder(value) {
-  const payment = value.currency === undefined && release.currency === 'WINJ'
-    ? { ...value, currency: 'WINJ', assetDecimals: 18, poolDecimals: 4 }
-    : value;
-  if (value.resource !== release.resource || value.digest !== release.digest || !matchesPayment(payment, release) ||
-      !/^0x[0-9a-f]{40}$/.test(value.buyer) || !/^[0-9a-f]{64}$/.test(value.recipient) ||
-      !releaseOrderID.test(value.id)) {
-    throw new Error('订单与当前固定 Release 不匹配');
-  }
-  if (!identity || value.publicKey !== identity.publicKey) throw new Error('请先载入创建订单时的读取密钥');
-  return payment;
-}
-
 async function generateKey(check) {
   status.textContent = '正在生成读取密钥…';
   const generated = await encryptionIdentity();
   check();
   identity = undefined;
-  localStorage.setItem(readingKeyMarker(), 'saved');
+  localStorage.setItem(keyMarker(), 'saved');
   el('key-file').value = '';
   showOrder(undefined);
   clearRecovery();
@@ -137,225 +125,21 @@ async function generateKey(check) {
   status.textContent = '读取密钥已生成。请重新选择下载的文件，确认保存后再继续。';
 }
 
-async function findOrder(wallet, check) {
-  status.textContent = '请在钱包中确认订单。';
-  const created = await releaseStep('ORDER-SERVICE', () => authorize(profile, {
-    ...wallet,
-    signMessage: (request) => releaseStep('ORDER-SIGN', () => wallet.signMessage(request)),
-  }, identity, release.resource, 'order', { requestId: activeRequestId }));
-  await wallet.verifyAccount();
-  check();
-  const current = validateOrder(created);
-  if (current.buyer !== wallet.address.toLowerCase()) throw new Error('订单的买家钱包不匹配');
-  showOrder(current);
-  return current;
-}
-
-async function verifyPayment(wallet, current, transaction, check, recordOnly = false) {
-  status.textContent = '请在钱包中确认验款。';
-  const signature = await releaseStep('SETTLE-SIGN', () => wallet.signMessage({ message: settlementMessage(profile, current, transaction) }));
-  check();
-  status.textContent = '正在核验链上付款…';
-  const grant = await releaseStep('SETTLE-SERVICE', () => post(profile, recordOnly ? 'payment-submitted' : 'settle-cypheros',
-    { orderId: current.id, transaction, signature }, activeRequestId));
-  await wallet.verifyAccount();
-  check();
-  return grant;
-}
-
-async function settleOrder(wallet, current, transaction, check) {
-  const grant = await verifyPayment(wallet, current, transaction, check);
-  showOrder({ ...current, ...grant });
-  status.textContent = '付款已核验，可以签名解密 Release。';
-}
-
-async function readRelease(wallet, check, automatic = false) {
-  clearDownload();
-  status.textContent = '请在钱包中确认读取 Release。';
-  const { manifest, payload } = await releaseStep('RELEASE-READ', () => openResource(profile, {
-    ...wallet,
-    signMessage: (request) => releaseStep('READ-SIGN', () => wallet.signMessage(request)),
-  }, identity, release.resource, { publication: release, requestId: activeRequestId }));
-  await wallet.verifyAccount();
-  check();
-  if (manifest.kind !== 'source-tar') throw new Error('Release 内容类型无效');
-  objectURL = URL.createObjectURL(new Blob([payload], { type: 'application/x-tar' }));
-  const link = el('download-release');
-  link.href = objectURL;
-  link.download = release.filename;
-  link.hidden = false;
-  if (automatic) link.click();
-  status.textContent = '已验签并解密固定 Release。SHA-256 ' + manifest.plaintext.sha256;
-}
-
-async function checkout(wallet, current, check) {
-  if (current.grantId) return readRelease(wallet, check, true);
-  if (!navigator.locks) throw new Error('请用支持 Web Locks 的 Chrome 或其他新版浏览器结账。');
-  const payments = await releaseStep('PAYMENT-LOAD', () => import('./release-payment.mjs'));
-  const fundingKey = ['igit-cypheros', profile.chainId, profile.directory, current.buyer].join(':');
-  const journalKey = fundingKey + ':' + current.id;
-  const update = (message) => { check(); status.textContent = message; };
-
-  await navigator.locks.request(fundingKey, { ifAvailable: true }, async (lock) => {
-    if (!lock) throw new Error('此钱包正在另一标签页结账，请回到该标签页继续。');
-    await wallet.verifyAccount();
-    check();
-    current = await findOrder(wallet, check);
-    if (current.grantId) return readRelease(wallet, check, true);
-    if (current.transaction && current.status !== 'reverted') {
-      await settleOrder(wallet, current, current.transaction, check);
-      return readRelease(wallet, check, true);
-    }
-
-    const recover = async (key) => {
-      const entry = JSON.parse(localStorage.getItem(key));
-      if (!entry) return;
-      if (!entry.transaction && entry.commitment) {
-        update('正在查询已提交的付款或存入交易…');
-        for (let i = 0; i < 8 && !entry.transaction; i++) {
-          check();
-          entry.transaction = await payments.findPayment(current.pool, entry.commitment, entry.block);
-          if (!entry.transaction) await new Promise(resolve => setTimeout(resolve, 2500));
-        }
-      }
-      if (!entry.transaction && key === journalKey && entry.payload) {
-        await wallet.verifyAccount();
-        check();
-        update('正在使用原证明继续查询和提交付款…');
-        // Reusing the same inputs and outputs cannot spend a second time.
-        entry.transaction = await payments.submitPayment(entry.payload);
-      }
-      if (!entry.transaction) throw new ReleaseIssue('CHAIN-CONFIRM-PENDING', '交易仍在确认中。稍后点击「继续结账」查询原交易。');
-      delete entry.payload;
-      localStorage.setItem(key, JSON.stringify(entry));
-      if (key === journalKey && !entry.recorded) {
-        await verifyPayment(wallet, current, entry.transaction, check, true);
-        entry.recorded = true;
-        localStorage.setItem(key, JSON.stringify(entry));
-      }
-      update('正在等待链上最终确认…');
-      if (!await payments.confirmPayment(entry.transaction, check)) {
-        localStorage.removeItem(key);
-        throw new ReleaseIssue('CHAIN-CONFIRM-REVERT', '交易已在链上回滚。可以继续原订单重试。');
-      }
-      return entry;
-    };
-
-    const finish = async () => {
-      const entry = await recover(journalKey);
-      await settleOrder(wallet, current, entry.transaction, check);
-      await readRelease(wallet, check, true);
-    };
-    if (localStorage.getItem(journalKey)) return finish();
-    const stepsJournal = fundingKey + ':funding';
-    const depositJournal = journalKey + ':deposit';
-    if (await recover(stepsJournal)) localStorage.removeItem(stepsJournal);
-    let deposited = await recover(depositJournal);
-
-    const amount = BigInt(current.amount);
-    const displayAmount = formatUnits(amount, current.assetDecimals) + ' ' + current.currency;
-    await wallet.verifyAccount();
-    update('正在查询可用的 CypherOS 私密余额…');
-    const key = await payments.paymentIdentity(profile, current, identity);
-    let pool = await payments.scanPool(current.pool, key, check);
-    const available = (state) => state.notes.slice(0, 2).reduce((sum, note) => sum + note.value, 0n);
-    const awaitDeposit = async () => {
-      update('正在等待 CypherOS 索引存入的余额…');
-      for (let i = 0; i < 6; i++) {
-        try {
-          if (await payments.findPayment(current.pool, deposited.commitment, deposited.block)) {
-            const scanned = await payments.scanPool(current.pool, key, check);
-            const { proof } = await scanned.tree.generateProof(BigInt(deposited.commitment), scanned.root);
-            if (proof.existence) {
-              if (!scanned.notes.some(note => note.commitment === BigInt(deposited.commitment))) {
-                throw new ReleaseIssue('SHIELD-NOTE-UNAVAILABLE',
-                  '入池已确认，但当前读取密钥尚未找到可用的入池余额。请保留原密钥和浏览器数据，继续查询原入池记录。');
-              }
-              localStorage.removeItem(depositJournal);
-              return scanned;
-            }
-          }
-        } catch (error) {
-          check();
-          if ((error instanceof ReleaseIssue && error.code === 'SHIELD-NOTE-UNAVAILABLE') || i === 5) throw error;
-        }
-        await new Promise(resolve => setTimeout(resolve, 2500));
-        check();
-      }
-      throw new ReleaseIssue('POOL-INDEX-PENDING', '入池已确认，CypherOS 索引正在同步。稍后点击「继续结账」查询原入池记录。');
-    };
-    if (deposited) pool = await awaitDeposit();
-    const missing = available(pool) >= amount ? 0n : amount - (pool.notes[0]?.value ?? 0n);
-    const details = missing > 0n ? '\n本页会先引导你用钱包存入 ' + formatUnits(missing, current.assetDecimals) +
-      ' ' + current.currency + '（Shield），可能需要确认包装 INJ 和代币授权。' : '';
-    await wallet.verifyAccount();
-    check();
-    if (!globalThis.confirm('在 Injective 测试网支付 ' + displayAmount + ' 解锁当前 Release？' + details +
-      '\n若已在 CypherOS 付款，请取消并在恢复订单中核验原交易。')) {
-      update('已取消付款。原订单可继续使用。');
-      return;
-    }
-    update('正在检查 CypherOS 中继…');
-    await payments.relayerStatus();
-    if (missing > 0n) {
-      const deposit = await payments.prepareDeposit(key, missing, update);
-      for (let i = 0; i < 2; i++) {
-        const step = await payments.fundingStep(current, wallet, missing);
-        if (!step) break;
-        update(step.functionName === 'approve' ? '请在钱包中确认代币授权。' : '请在钱包中确认把 INJ 包装为 WINJ。');
-        const pendingFunding = { uncertain: true };
-        let transaction;
-        try {
-          transaction = await payments.sendFunding(wallet, step, check, () => {
-            localStorage.setItem(stepsJournal, JSON.stringify(pendingFunding));
-          });
-        } catch (error) {
-          if (walletErrorCode(error) === 4001) localStorage.removeItem(stepsJournal);
-          throw error;
-        }
-        localStorage.setItem(stepsJournal, JSON.stringify({ transaction }));
-        await recover(stepsJournal);
-        localStorage.removeItem(stepsJournal);
-      }
-      update('请在钱包中确认存入 CypherOS 私密余额。');
-      const pending = { commitment: deposit.commitment };
-      try {
-        pending.transaction = await payments.sendFunding(wallet, {
-          address: current.pool, functionName: 'deposit', args: deposit.args,
-        }, check, async () => {
-          pending.block = await payments.getPaymentBlock();
-          check();
-          localStorage.setItem(depositJournal, JSON.stringify(pending));
-        });
-      } catch (error) {
-        if (walletErrorCode(error) === 4001 && pending.block !== undefined) localStorage.removeItem(depositJournal);
-        throw error;
-      }
-      localStorage.setItem(depositJournal, JSON.stringify(pending));
-      deposited = await recover(depositJournal);
-      pool = await awaitDeposit();
-    }
-
-    const payload = await payments.preparePayment(current, key, pool, update);
-    if (!payload) throw new Error('CypherOS 可用余额不足，请稍后继续结账。');
-    const block = await payments.getPaymentBlock();
-    update('正在提交 CypherOS 私密付款…');
-    await wallet.verifyAccount();
-    check();
-    const pending = { commitment: payload.outputs[0], block, payload };
-    localStorage.setItem(journalKey, JSON.stringify(pending));
-    try {
-      pending.transaction = await payments.submitPayment(payload);
-      delete pending.payload;
-      localStorage.setItem(journalKey, JSON.stringify(pending));
-    } catch (error) {
-      update('中继暂未确认接收，正在查询原付款…');
-      pending.transaction = await payments.findPayment(current.pool, pending.commitment, pending.block);
-      if (!pending.transaction) throw error;
-      delete pending.payload;
-      localStorage.setItem(journalKey, JSON.stringify(pending));
-    }
-    await finish();
+function checkoutFlow() {
+  return createReleaseCheckout({
+    profile, release, identity, requestId: activeRequestId, showOrder,
+    setStatus: (message) => { status.textContent = message; },
+    confirmPayment: (message) => globalThis.confirm(message),
+    onDownload: (payload, digest, automatic) => {
+      clearDownload();
+      objectURL = URL.createObjectURL(new Blob([payload], { type: 'application/x-tar' }));
+      const link = el('download-release');
+      link.href = objectURL;
+      link.download = release.filename;
+      link.hidden = false;
+      if (automatic) link.click();
+      status.textContent = '已验签并解密固定 Release。SHA-256 ' + digest;
+    },
   });
 }
 
@@ -415,7 +199,7 @@ try {
     if (!switchingNetwork || Number(id) !== profile.chainId) walletChanged();
   });
   el('checkout').onclick = operation(async (check) => {
-    if (!identity && localStorage.getItem(readingKeyMarker())) {
+    if (!identity && localStorage.getItem(keyMarker())) {
       el('release-data').open = true;
       throw new Error('请先选择此前下载的读取密钥文件，继续原订单。');
     }
@@ -431,8 +215,7 @@ try {
     }
     check();
     if (!identity) return generateKey(check);
-    const current = await findOrder(wallet, check);
-    await checkout(wallet, current, check);
+    await checkoutFlow().checkout(wallet, check);
   });
   el('generate').onclick = operation(generateKey);
   el('key-file').onchange = operation(async (check) => {
@@ -440,18 +223,10 @@ try {
     showOrder(undefined);
     clearRecovery();
     clearDownload();
-    const candidate = await loadIdentity(el('key-file').files[0]);
-    const [publicKey, privateKey] = await Promise.all([
-      crypto.subtle.importKey('spki', decode(candidate.publicKey), keyAlgorithm, true, ['encrypt']),
-      crypto.subtle.importKey('pkcs8', decode(candidate.privateKey), keyAlgorithm, true, ['decrypt']),
-    ]);
-    const [pub, priv] = await Promise.all([publicKey, privateKey].map(key => crypto.subtle.exportKey('jwk', key)));
-    if (pub.n !== priv.n || pub.e !== priv.e || publicKey.algorithm.modulusLength !== 3072) {
-      throw new Error('读取密钥的公钥与私钥不匹配');
-    }
+    const candidate = await importReadingKey(el('key-file').files[0]);
     check();
     identity = candidate;
-    localStorage.setItem(readingKeyMarker(), 'saved');
+    localStorage.setItem(keyMarker(), 'saved');
     status.textContent = '读取密钥已载入';
   });
   el('recovery-order').onchange = () => {
@@ -465,11 +240,7 @@ try {
     clearRecovery();
     const wallet = await releaseStep('WALLET-CONNECT', () => browserSigner(profile));
     check();
-    status.textContent = '请签名查询订单。';
-    const { orders } = await authorize(profile, wallet, identity, release.resource, 'release-orders',
-      { requestId: activeRequestId });
-    await wallet.verifyAccount();
-    check();
+    const orders = await checkoutFlow().listOrders(wallet, check);
     if (!orders.length) {
       status.textContent = '该钱包没有此 Release 的订单。';
       return;
@@ -494,30 +265,17 @@ try {
     check();
     if (wallet.address.toLowerCase() !== recoveryWallet) throw new Error('请切换到查询订单时的钱包');
     const selected = el('recovery-order').selectedOptions[0];
-    const id = selected.value;
-    if (['pending', 'submitted', 'confirmed', 'reverted'].includes(selected.dataset.status)) {
-      const transaction = el('recovery-transaction').value.trim().toLowerCase();
-      if (!/^0x[0-9a-f]{64}$/.test(transaction)) throw new Error('请输入完整的原付款交易哈希');
-      await verifyPayment(wallet, { id, buyer: recoveryWallet, resource: release.resource, digest: release.digest }, transaction, check);
-      selected.dataset.status = 'settled';
-      selected.textContent = `${id} · 已核验`;
-      el('recovery-payment').hidden = true;
-    }
-    status.textContent = '请签名确认更换此订单的读取密钥。';
-    const { orderId, grantId, receipt } = await authorize(profile, wallet, identity, release.resource,
-      'release-recover/' + id, { requestId: activeRequestId });
-    await wallet.verifyAccount();
-    check();
-    if (orderId !== id || !grantId) throw new Error('授权服务返回的订单与换钥请求不匹配');
+    const transaction = el('recovery-transaction').value.trim().toLowerCase();
+    await checkoutFlow().recoverKey(wallet,
+      { id: selected.value, status: selected.dataset.status, transaction: selected.dataset.transaction }, transaction, check);
     clearRecovery();
     clearDownload();
-    showOrder({ id, grantId, receipt, buyer: wallet.address.toLowerCase() });
     status.textContent = '读取密钥已更换。请备份新密钥，再签名读取已购 Release。';
   });
   el('order').onclick = operation(async (check) => {
     const wallet = await releaseStep('WALLET-CONNECT', () => browserSigner(profile));
     check();
-    const created = await findOrder(wallet, check);
+    const created = await checkoutFlow().findOrder(wallet, check);
     if (!created.grantId) downloadJSON(created, 'igit-v5-release-order.json');
     status.textContent = created.grantId ? '本订单已核验，可以签名解密 Release。' : '订单已就绪，可以继续结账。';
   });
@@ -529,12 +287,12 @@ try {
     const wallet = await releaseStep('WALLET-CONNECT', () => browserSigner(profile));
     check();
     if (wallet.address.toLowerCase() !== current.buyer) throw new Error('请切换到创建订单的钱包');
-    await settleOrder(wallet, current, transaction, check);
+    await checkoutFlow().settleOrder(wallet, current, transaction, check);
   });
   el('read').onclick = operation(async (check) => {
     const wallet = await releaseStep('WALLET-CONNECT', () => browserSigner(profile));
     check();
-    await readRelease(wallet, check);
+    await checkoutFlow().readRelease(wallet, check);
   });
   setBusy(false);
 } catch (error) {
