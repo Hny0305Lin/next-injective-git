@@ -548,6 +548,7 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   await close(dialog).focus();
   await page.keyboard.press("Enter");
   await expect(dialog).toBeHidden();
+  await expect(page.getByText("Verified Release", { exact: true })).toHaveCount(0);
   await expect(redownloadLink(page).locator("svg")).toHaveCount(0);
   expect(await buttonSize(redownloadLink(page))).toEqual(await buttonSize(paymentDetails(page)));
   const walletRequests = await page.evaluate(() => (window as any).checkoutFixture.requests);

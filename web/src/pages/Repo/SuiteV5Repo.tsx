@@ -227,10 +227,12 @@ export default function SuiteV5Repo({ owner, repo }: { owner: string; repo: stri
       <>
         {release && (
           <div className="suite-v5-repo-toolbar">
-            <span className="suite-v5-access-label">
-              <Tag size={15} aria-hidden />
-              {archive ? "Verified Release" : "Fixed Release · 0.1 WINJ"}
-            </span>
+            {!archive && (
+              <span className="suite-v5-access-label">
+                <Tag size={15} aria-hidden />
+                Fixed Release · 0.1 WINJ
+              </span>
+            )}
             <div className="suite-v5-purchase-action">{actions}</div>
           </div>
         )}
