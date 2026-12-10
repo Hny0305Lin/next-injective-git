@@ -1,7 +1,8 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, CloudDownload, KeyRound, WalletCards } from "lucide-react";
 import { stringToHex } from "viem";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -53,7 +54,7 @@ function DownloadArea({ download, filename }: { download: VerifiedDownload; file
     <section aria-label="已验证的 Release 下载" className="suite-v5-checkout-section">
       <a className="inline-flex w-fit items-center gap-2 rounded-lg border border-border px-3 py-2 font-medium hover:bg-muted"
         href={download.url} download={filename}>
-        <CloudDownload size={16} /> 下载 .tar
+        <CloudDownload size={16} aria-hidden /> 下载
       </a>
       <dl className="suite-v5-order-fields">
         <div><dt>归档文件名</dt><dd>{filename}</dd></div>
@@ -86,6 +87,33 @@ function DownloadArea({ download, filename }: { download: VerifiedDownload; file
         </>
       )}
     </section>
+  );
+}
+
+function OrderDetailsTable({ title, children }: { title: string; children: ReactNode }) {
+  const headingId = useId();
+  return (
+    <section className="suite-v5-checkout-section" aria-labelledby={headingId}>
+      <h3 id={headingId}>{title}</h3>
+      <div className="overflow-hidden rounded-md border border-border">
+        <Table aria-labelledby={headingId} className="table-fixed">
+          <TableBody>{children}</TableBody>
+        </Table>
+      </div>
+    </section>
+  );
+}
+
+function OrderDetailsRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <TableRow className="border-border">
+      <TableHead scope="row" className="h-auto w-[35%] bg-muted/40 px-2.5 py-2.5 whitespace-normal text-muted-foreground sm:w-32 sm:px-3">
+        {label}
+      </TableHead>
+      <TableCell className="px-3 py-2.5 whitespace-normal wrap-anywhere [&_code]:font-mono [&_code]:text-xs">
+        {children}
+      </TableCell>
+    </TableRow>
   );
 }
 
@@ -462,6 +490,8 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
   const needRecovery = !paid && (awaitingKey || needsLookup || (!order && orders.length > 0));
   const lookupBeforeCheckout = needRecovery && needsLookup && orders.length === 0;
   const orderSummary = order || selected;
+  const summaryStatus = orderSummary?.grantId ? "settled" : orderSummary?.status ?? "pending";
+  const summaryTransaction = orderSummary?.transaction ?? orderSummary?.receipt?.transaction;
   const walletLabel = connected ? connected.label + " · " + truncateAddress(connected.ethAddress) : "尚未连接钱包";
 
   return (
@@ -558,24 +588,29 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
                 <CollapsibleContent className="suite-v5-recovery suite-v5-checkout-section">
                   {orderSummary && (
                     <>
-                      <section className="suite-v5-checkout-section">
-                        <h3>订单信息</h3>
-                        <dl className="suite-v5-order-fields">
-                          <div><dt>订单号</dt><dd><code>{orderSummary.id}</code></dd></div>
-                          <div><dt>状态</dt><dd>{orderSummary.grantId ? orderStatus.settled : orderStatus[orderSummary.status ?? "pending"]}</dd></div>
-                          {order?.buyer && <div><dt>买家地址</dt><dd><code>{order.buyer}</code></dd></div>}
-                          {order?.recipient && <div><dt>收款地址</dt><dd><code>{order.recipient}</code></dd></div>}
-                        </dl>
-                      </section>
+                      <OrderDetailsTable title="订单信息">
+                        <OrderDetailsRow label="订单号"><code>{orderSummary.id}</code></OrderDetailsRow>
+                        <OrderDetailsRow label="状态">
+                          <Badge variant={summaryStatus === "settled" ? "default" : "secondary"}
+                            className="h-auto max-w-full whitespace-normal">
+                            {orderStatus[summaryStatus]}
+                          </Badge>
+                        </OrderDetailsRow>
+                        {order?.buyer && <OrderDetailsRow label="买家地址"><code>{order.buyer}</code></OrderDetailsRow>}
+                        {order?.recipient && <OrderDetailsRow label="收款地址"><code>{order.recipient}</code></OrderDetailsRow>}
+                      </OrderDetailsTable>
                       <Separator />
-                      <section className="suite-v5-checkout-section">
-                        <h3>链上回执</h3>
-                        <dl className="suite-v5-order-fields">
-                          <div><dt>原交易</dt><dd><code>{orderSummary.transaction ?? orderSummary.receipt?.transaction ?? "待登记"}</code></dd></div>
-                          {orderSummary.receipt?.block && <div><dt>最终确认区块</dt><dd>{orderSummary.receipt.block}</dd></div>}
-                          {orderSummary.paymentReceipt?.finalized === false && <div><dt>观察区块</dt><dd>{orderSummary.paymentReceipt.block} · 最终区块 {orderSummary.paymentReceipt.finalizedBlock ?? "未知"}</dd></div>}
-                        </dl>
-                      </section>
+                      <OrderDetailsTable title="链上回执">
+                        <OrderDetailsRow label="原交易">
+                          {summaryTransaction ? <code>{summaryTransaction}</code> : <span className="text-muted-foreground">待登记</span>}
+                        </OrderDetailsRow>
+                        {orderSummary.receipt?.block && <OrderDetailsRow label="最终确认区块"><code>{orderSummary.receipt.block}</code></OrderDetailsRow>}
+                        {orderSummary.paymentReceipt?.finalized === false && (
+                          <OrderDetailsRow label="观察区块">
+                            <code>{orderSummary.paymentReceipt.block}</code> · 最终区块 <code>{orderSummary.paymentReceipt.finalizedBlock ?? "未知"}</code>
+                          </OrderDetailsRow>
+                        )}
+                      </OrderDetailsTable>
                     </>
                   )}
                   <Separator />

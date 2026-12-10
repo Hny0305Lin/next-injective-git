@@ -261,7 +261,7 @@ const close = (dialog: Locator) => dialog.getByRole("button", { name: "关闭付
 const purchaseTrigger = (page: Page) => page.getByRole("button", { name: "购买并解锁" });
 const readTrigger = (page: Page) => page.getByRole("button", { name: "重新读取", exact: true });
 const recovery = (dialog: Locator) => dialog.getByRole("button", { name: "订单详情与恢复" });
-const downloadLink = (dialog: Locator) => dialog.getByRole("link", { name: "下载 .tar" });
+const downloadLink = (dialog: Locator) => dialog.getByRole("link", { name: "下载", exact: true });
 
 async function openCheckout(page: Page) {
   await page.goto(repositoryUrl);
@@ -345,6 +345,15 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   }
   await expect(dialog.getByText("无扩展名", { exact: true })).toBeVisible();
   await expect(downloadLink(dialog)).toBeVisible();
+  await expect(downloadLink(dialog)).toHaveAttribute("download", "fixture.tar");
+  await recovery(dialog).click();
+  const orderTable = dialog.getByRole("table", { name: "订单信息" });
+  await expect(orderTable.getByRole("row", { name: "订单号 " + orderId })).toBeVisible();
+  await expect(orderTable.getByRole("row", { name: "买家地址 " + buyer })).toBeVisible();
+  await expect(orderTable.getByRole("row", { name: "状态 付款已核验" })).toBeVisible();
+  const receiptTable = dialog.getByRole("table", { name: "链上回执" });
+  await expect(receiptTable.getByRole("row", { name: "原交易 " + originalTransaction })).toBeVisible();
+  await expect(receiptTable.getByRole("row", { name: "最终确认区块 256" })).toBeVisible();
   await checkLayout(dialog);
   await assertCloseOnly(page, dialog);
   expect(requests).toEqual(["challenge", "order", "payment-submitted", "settle-cypheros", "challenge", "access"]);
@@ -418,7 +427,15 @@ test.describe("mobile checkout", () => {
     await expect(downloadLink(dialog)).toBeVisible();
     await checkLayout(dialog);
     await assertCloseOnly(page, dialog, true);
-    const container = dialog.locator('[data-slot="table-container"]');
+    const receiptTable = dialog.getByRole("table", { name: "链上回执" });
+    const transaction = receiptTable.getByText(originalTransaction, { exact: true });
+    await expect(transaction).toBeVisible();
+    expect(await transaction.evaluate(node => node.getClientRects().length)).toBeGreaterThan(1);
+    for (const name of ["订单信息", "链上回执"]) {
+      const table = dialog.getByRole("table", { name });
+      expect(await table.evaluate(node => node.parentElement!.scrollWidth - node.parentElement!.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    const container = dialog.getByRole("table", { name: "已验证的包内文件" }).locator("..");
     expect(await container.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
     await container.evaluate(node => { node.scrollLeft = node.scrollWidth; });
     expect(await container.evaluate(node => node.scrollLeft)).toBeGreaterThan(0);
