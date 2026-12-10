@@ -12,7 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { WalletOptions } from "@/components/WalletModal";
 import { listenWalletEvent, useWallet } from "@/lib/WalletContext";
 import { loadConfig } from "@/lib/profile";
-import { loadCheckoutRecord, saveCheckoutKey, saveCheckoutOrder } from "@/lib/suite-v5-checkout-storage";
+import { loadCheckoutRecord, saveCheckoutKey, saveCheckoutOrder, setCheckoutKeyLookup } from "@/lib/suite-v5-checkout-storage";
 import { ensureWalletChain } from "@/lib/transport";
 import { truncateAddress } from "@/lib/utils";
 import {
@@ -162,7 +162,7 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
           setNeedsLookup(true);
           setRecovery(true);
         } else if (validated && !record.order) {
-          setNeedsLookup(true);
+          setNeedsLookup(record.requiresOrderLookup ?? legacy);
         }
       }).catch(() => {
         if (contextGeneration.current !== generation) return;
@@ -224,8 +224,14 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
       const failure = error instanceof ReleaseIssue ? error : null;
       if (failure && /READ|PAYMENT_(AMOUNT_MISMATCH|EVENT_MISMATCH|TRANSACTION_CONFLICT)/.test(failure.code)) {
         setRecovery(true);
-        if (failure.code.includes("READING_KEY_MISMATCH")) setNeedsLookup(true);
+        if (failure.code.includes("READING_KEY_MISMATCH")) {
+          setNeedsLookup(true);
+          if (identity?.publicKey === savedKey) {
+            void setCheckoutKeyLookup(scope, savedKey, true).catch(() => undefined);
+          }
+        }
       }
+      setStatus("");
       setIssue({ id: failure?.requestId ?? id, code: failure?.code ?? "CHECKOUT-ERROR",
         message: failure?.message ?? "操作未完成。请用原钱包和读取密钥继续原订单。" });
     } finally {
@@ -265,7 +271,7 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
     if (!scope || !identity) return;
     return run(async (_, check) => {
       try {
-        await saveCheckoutKey(scope, identity);
+        await saveCheckoutKey(scope, identity, needsLookup);
       } catch {
         throw new ReleaseIssue("KEY-SAVE", storageMessage);
       }
@@ -315,7 +321,11 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
         check();
         const flow = createReleaseCheckout({
           profile, release, identity: usedKey, requestId: id,
-          setStatus: (message) => { check(); setStatus(message); },
+          setStatus: (message) => {
+            check();
+            setStatus(action === "lookup" && connected?.id === "walletconnect"
+              ? "请在手机钱包中批准订单查询签名，查询完成后会显示下一步。" : message);
+          },
           showOrder: (value) => rememberOrder(value, usedKey, replace && Boolean(value.grantId), check),
           proofBase: new URL("/suite-v5-release/proof/", location.origin),
           confirmPayment: (message) => new Promise<boolean>((resolve) => {
@@ -354,10 +364,17 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
           const matched = found.find(item => item.keyMatches && item.grantId) ?? found.find(item => item.keyMatches);
           if (matched) {
             await rememberOrder({ ...matched, buyer: account }, usedKey, usedKey !== identity, check);
-          } else if (!found.length) {
+          } else if (found.length) {
+            setRecovery(true);
+          } else {
             setNeedsLookup(false);
+            if (usedKey.publicKey === savedKey) {
+              void setCheckoutKeyLookup(scope, savedKey, false).catch(() => undefined);
+            }
           }
-          setStatus(found.length ? "请选择原订单，使用备份密钥或签名恢复读取授权。" : "当前钱包没有此 Release 的订单。");
+          setStatus(matched ? "" : found.length
+            ? "请选择原订单，使用备份密钥或签名恢复读取授权。"
+            : "当前钱包没有此 Release 的订单，可以继续结账。");
         } else {
           await action(flow, wallet, check);
         }
@@ -390,6 +407,7 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
   const originalHash = selected?.status !== "reverted" ? selectedHash : "";
   const manualHash = (originalHash || transaction).trim().toLowerCase();
   const needRecovery = !paid && (awaitingKey || needsLookup || (!order && orders.length > 0));
+  const lookupBeforeCheckout = needRecovery && needsLookup && orders.length === 0;
   const orderSummary = order || selected;
   const walletLabel = connected ? connected.label + " · " + truncateAddress(connected.ethAddress) : "尚未连接钱包";
 
@@ -459,6 +477,11 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
                   {identity && !paid && !needRecovery && !download && (
                     <Button size="lg" disabled={busy || order?.status === "rejected"} onClick={payOrResume}>
                       {busy ? "正在处理…" : waiting ? "查询原交易" : order ? "继续原订单" : "继续结账 · 0.1 WINJ"}
+                    </Button>
+                  )}
+                  {lookupBeforeCheckout && (
+                    <Button size="lg" disabled={busy} onClick={() => void runWithWallet(key, "lookup")}>
+                      {busy ? "正在处理…" : "签名查询订单后继续"}
                     </Button>
                   )}
                   {needRecovery && <Button variant="outline" disabled={busy} onClick={() => setRecovery(true)}>导入密钥或恢复原订单</Button>}

@@ -321,6 +321,10 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   await dialog.getByRole("button", { name: "生成读取密钥" }).click();
   await dialog.getByRole("button", { name: "在此浏览器保存读取密钥" }).click();
   await expect(dialog.getByText("密钥已保存在此浏览器")).toBeVisible();
+  await page.reload();
+  await purchaseTrigger(page).click();
+  await expect(dialog.getByRole("button", { name: "继续结账" })).toBeEnabled();
+  expect(requests).toEqual([]);
   await dialog.getByRole("button", { name: "继续结账" }).click();
   const receipt = page.waitForEvent("download");
   await dialog.getByRole("button", { name: "确认支付 0.1 WINJ" }).click();
@@ -381,8 +385,12 @@ test("imports an old backup and validates the original order with a signature", 
   await expect(dialog.getByRole("alert")).toContainText("KEY-INVALID");
   await importKey(dialog, key);
   await expect(dialog.getByText("读取密钥已载入。", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "在此浏览器保存读取密钥" }).click();
+  await expect(dialog.getByText("密钥已保存在此浏览器")).toBeVisible();
+  await page.reload();
+  await purchaseTrigger(page).click();
   await expect(dialog.getByRole("button", { name: "继续结账" })).toHaveCount(0);
-  await dialog.getByRole("button", { name: "签名查询原订单" }).click();
+  await dialog.getByRole("button", { name: "签名查询订单后继续" }).click();
   await dialog.getByRole("button", { name: "重新读取" }).click();
   await expect(downloadLink(dialog)).toBeVisible();
   expect(requests).toEqual(["challenge", "release-orders", "challenge", "access"]);

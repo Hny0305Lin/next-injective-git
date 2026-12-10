@@ -3,6 +3,7 @@ import type { CheckoutOrder, ReadingKey } from "../../../contracts/evm-v5-cypher
 export interface CheckoutRecord {
   identity?: ReadingKey;
   order?: CheckoutOrder;
+  requiresOrderLookup?: boolean;
 }
 
 const storeName = "checkouts";
@@ -39,13 +40,18 @@ function checkoutRecord(scope: string, change?: (record: CheckoutRecord) => Chec
 
 export const loadCheckoutRecord = (scope: string) => checkoutRecord(scope);
 
-export function saveCheckoutKey(scope: string, identity: ReadingKey) {
+export function saveCheckoutKey(scope: string, identity: ReadingKey, requiresOrderLookup: boolean) {
   return checkoutRecord(scope, record => {
     if (record.order && record.order.publicKey !== identity.publicKey) {
       throw new Error("Complete order recovery before replacing the saved key");
     }
-    return { ...record, identity };
+    return { ...record, identity, requiresOrderLookup };
   });
+}
+
+export function setCheckoutKeyLookup(scope: string, publicKey: string, requiresOrderLookup: boolean) {
+  return checkoutRecord(scope, record => record.identity?.publicKey === publicKey
+    ? { ...record, requiresOrderLookup } : record);
 }
 
 export function saveCheckoutOrder(scope: string, order: CheckoutOrder, replacement?: ReadingKey) {
