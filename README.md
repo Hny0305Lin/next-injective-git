@@ -4,11 +4,16 @@
   <img src="web/public/igit-image.png" width="128" height="128" alt="Next Injective Git (igit) logo" />
 </p>
 
-Next Injective Git stores Git packfiles through two version-dispatched data
-planes — Suite v3 uses the legacy IPFS/Kubo adapter, and Suite v4 uses BYOS
-object storage limited to Amazon S3 and Cloudflare R2 — and stores repository
-identity, refs, permissions, recovery, moderation, sponsorship, usernames,
-badges, and release checksums in a non-upgradeable Injective EVM Suite.
+Next Injective Git stores Git packfiles through version-dispatched data planes.
+Suite v3 uses the legacy IPFS/Kubo adapter, and Suite v4 uses BYOS object
+storage limited to Amazon S3 and Cloudflare R2. Suite v5 · CypherOS is a
+separate, experimental line for private Git and payment flows. It is still in
+internal testing and is not yet stable for production use. We will continue to
+improve it as implementation and acceptance work progresses.
+
+The v3 and v4 suites store repository identity, refs, permissions, recovery,
+moderation, sponsorship, usernames, badges, and release checksums in
+non-upgradeable Injective EVM contracts.
 
 The ordinary CLI, Git remote helper, and Web app have one chain trust root: a
 `SuiteDirectory` address. Clients verify the EVM chain ID, suite version (3 or
@@ -21,10 +26,14 @@ write fallback, or mixed backend mode.
 > The Web testnet profile lists the active Suite v4 BYOS and Suite v3 IPFS
 > directories. See the [suite version compatibility matrix](https://docs.igit.xyz/docs/suite-version-compatibility).
 
-**Suite v5 · CypherOS (2026-12-07).** The [standalone experiment](contracts/evm-v5-cypheros/README.md)
-passed local Mode 1 private Git acceptance and scoped CypherOS testnet payments
-for a fixed Release and private sponsorship. Public v5 Directory deployment,
-real private S3/R2 integration, and release acceptance remain open.
+**Suite v5 · CypherOS is still an internal experiment, not a stable release.**
+The [standalone v5 snapshot](contracts/evm-v5-cypheros/README.md), last updated
+2026-12-07, records local acceptance of Mode 1 private Git flows and testnet
+CypherOS payments for a fixed Release and private sponsorship. Other private
+profile, subscription, and collaboration flows remain prototypes. Public v5
+Directory deployment, private storage against real S3/R2, and release
+acceptance are still open. We expect Suite v5 to improve as these areas are
+implemented, tested, and refined.
 
 **Suite v4 BYOS is delivered within testnet scope.** The successor is active
 on Injective testnet. CLI/Web version dispatch, real Cloudflare R2 Git flows,
@@ -66,6 +75,7 @@ scope. See [the storage ADR](https://docs.igit.xyz/docs/adr/pluggable-pack-stora
 |---|---|
 | `contracts/evm-v3-ipfs/` | Immutable Solidity Suite v3 (IPFS), checked ABIs/artifacts, and Foundry tests |
 | `contracts/evm-v4-byos/` | Immutable Solidity Suite v4 (BYOS), commitment refs + revision CAS, checked ABIs/artifacts |
+| `contracts/evm-v5-cypheros/` | Isolated Suite v5 · CypherOS experiment, with private Git, payment, and collaboration prototypes. Still in internal testing and not stable for production use |
 | `cli/` | `igit`, `git-remote-igit` (v3 IPFS / v4 BYOS dispatch), deployment and offline migration tools |
 | `web/` | React/Vite browser UI using viem for Suite reads and legacy EVM transactions |
 | `scripts/` | Source, release, migration evidence, IPFS replication, and operations gates |
