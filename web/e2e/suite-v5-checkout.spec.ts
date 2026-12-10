@@ -263,8 +263,14 @@ const readTrigger = (page: Page) => page.getByRole("button", { name: "重新读�
 const recovery = (dialog: Locator) => dialog.getByRole("button", { name: "订单详情与恢复" });
 const downloadLink = (dialog: Locator) => dialog.getByRole("link", { name: "下载", exact: true });
 const redownloadLink = (target: Page | Locator) => target.getByRole("link", { name: "重新下载", exact: true });
+const paymentDetails = (page: Page) => page.getByRole("button", { name: "付款详情", exact: true });
 const saveReadingKey = (dialog: Locator) => dialog.getByRole("button", { name: "在此浏览器保存读取密钥" });
 const keySavedStatus = (dialog: Locator) => dialog.getByRole("status").filter({ hasText: "密钥已保存在此浏览器" });
+
+const buttonSize = (button: Locator) => button.evaluate(node => {
+  const { width, height } = node.getBoundingClientRect();
+  return { width, height };
+});
 
 async function openCheckout(page: Page) {
   await page.goto(repositoryUrl);
@@ -362,9 +368,12 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   await expect(dialog.getByText("无扩展名", { exact: true })).toBeVisible();
   await expect(downloadLink(dialog)).toBeVisible();
   await expect(downloadLink(dialog)).toHaveAttribute("download", "fixture.tar");
-  const printReceipt = dialog.getByText("打印小票", { exact: true });
-  await expect(printReceipt).toHaveCount(1);
-  await expect(printReceipt).toBeHidden();
+  await expect(downloadLink(dialog)).toHaveCSS("border-top-style", "solid");
+  await expect(downloadLink(dialog)).toHaveCSS("border-top-width", "1px");
+  await expect(downloadLink(dialog)).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+  const printReceipt = dialog.getByRole("button", { name: "打印小票", exact: true });
+  await expect(printReceipt).toBeVisible();
+  await expect(printReceipt).toBeDisabled();
   await recovery(dialog).click();
   const orderTable = dialog.getByRole("table", { name: "订单信息" });
   await expect(orderTable.getByRole("row", { name: "订单号 " + orderId })).toBeVisible();
@@ -391,6 +400,7 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   await close(dialog).focus();
   await page.keyboard.press("Enter");
   await expect(dialog).toBeHidden();
+  expect(await buttonSize(redownloadLink(page))).toEqual(await buttonSize(paymentDetails(page)));
   const walletRequests = await page.evaluate(() => (window as any).checkoutFixture.requests);
   const expectRedownload = async (link: Locator) => {
     const result = page.waitForEvent("download");
@@ -401,7 +411,7 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   };
   await expectRedownload(redownloadLink(page));
   await expect(dialog).toBeHidden();
-  await page.getByRole("button", { name: "付款详情" }).click();
+  await paymentDetails(page).click();
   await expectRedownload(redownloadLink(dialog));
   await expect(dialog).toBeVisible();
   expect(requests).toEqual(["challenge", "order", "payment-submitted", "settle-cypheros", "challenge", "access"]);
@@ -485,7 +495,8 @@ test.describe("mobile checkout", () => {
     await close(dialog).click();
     await expect(dialog).toBeHidden();
     await expect(redownloadLink(page)).toBeVisible();
-    await page.getByRole("button", { name: "付款详情" }).click();
+    expect(await buttonSize(redownloadLink(page))).toEqual(await buttonSize(paymentDetails(page)));
+    await paymentDetails(page).click();
     await expect(redownloadLink(dialog)).toBeVisible();
     await expect(dialog.getByRole("heading", { name: "读取密钥", exact: true })).toHaveCount(0);
     await checkLayout(dialog);

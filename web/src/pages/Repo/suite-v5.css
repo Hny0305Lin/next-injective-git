@@ -246,6 +246,10 @@
   overflow-wrap: anywhere;
 }
 
+.suite-v5-checkout-body .suite-v5-download-link {
+  border-color: var(--border-strong);
+}
+
 .suite-v5-receipt-link,
 .suite-v5-receipt-link:visited,
 .suite-v5-receipt-link:hover {
@@ -265,6 +269,18 @@
 .suite-v5-purchase-action [data-slot="button"].bg-primary:hover,
 .suite-v5-checkout-popup [data-slot="button"].bg-primary:hover {
   background: color-mix(in srgb, var(--primary) 88%, transparent);
+}
+
+.suite-v5-purchase-action [data-slot="button"].suite-v5-release-button {
+  height: 34px;
+  min-height: 34px;
+  padding-inline: 0.25rem;
+}
+
+@media (width > 700px) {
+  .suite-v5-release-button {
+    inline-size: 5.5rem;
+  }
 }
 
 .suite-v5-wallet-summary {

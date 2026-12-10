@@ -54,9 +54,13 @@ function ReleaseDownloadLink({ download, filename, primary = false }: {
   download: VerifiedDownload; filename: string; primary?: boolean;
 }) {
   return (
-    <a data-slot="button" className={buttonVariants({ variant: primary ? "default" : "outline", size: "lg", className: "hover:no-underline" })}
+    <a data-slot="button" className={buttonVariants({
+      variant: primary ? "default" : "outline",
+      size: "lg",
+      className: primary ? "btn suite-v5-release-button" : "btn suite-v5-download-link",
+    })}
       href={download.url} download={filename}>
-      <CloudDownload aria-hidden /> {download.redownload ? "重新下载" : "下载"}
+      <CloudDownload className="size-3.5" aria-hidden /> {download.redownload ? "重新下载" : "下载"}
     </a>
   );
 }
@@ -66,7 +70,7 @@ function DownloadArea({ download, filename }: { download: VerifiedDownload; file
     <section aria-label="已验证的 Release 下载" className="suite-v5-checkout-section">
       <div className="flex flex-wrap items-center gap-2">
         <ReleaseDownloadLink download={download} filename={filename} />
-        <Button variant="outline" size="lg" hidden disabled><Printer aria-hidden /> 打印小票</Button>
+        <Button variant="outline" size="lg" disabled><Printer aria-hidden /> 打印小票</Button>
       </div>
       <dl className="suite-v5-order-fields">
         <div><dt>归档文件名</dt><dd>{filename}</dd></div>
@@ -529,7 +533,8 @@ export function SuiteV5Checkout({ profile, release, evmExplorer }: { profile: Ch
       if (next || details.reason === "close-press") changeOpen(next);
       else details.cancel();
     }}>
-      <DialogTrigger render={<Button size="lg" variant={download?.redownload ? "outline" : "default"} disabled={restoring} />}>
+      <DialogTrigger render={<Button size="lg" variant={download?.redownload ? "outline" : "default"}
+        className={download?.redownload ? "suite-v5-release-button" : undefined} disabled={restoring} />}>
         {download?.redownload ? "付款详情" : paid ? "重新读取" : "购买并解锁"}
       </DialogTrigger>
       {download?.redownload && <ReleaseDownloadLink download={download} filename={release.filename} primary />}
