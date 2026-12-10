@@ -6,6 +6,12 @@
 
 - 提交或推送改动到 GitHub 时，默认沿用当前分支。仅在用户明确要求时创建新分支。
   详见 [CLAUDE.md 的 GitHub Workflow](CLAUDE.md#github-workflow)。
+- 每条 Git commit message 必须遵守 Conventional Commits（Angular）规范，首行格式固定为
+  `type: English description`，例如 `feat: add repository migration command`。`type` 使用小写类型，
+  如 `build`、`chore`、`ci`、`docs`、`feat`、`fix`、`perf`、`refactor`、`revert`、`style` 或 `test`。
+  整条 commit message（包括首行、正文和 footer）必须使用英文。需要较长内容时可在空行后添加正文和
+  footer，但首行仍必须符合该格式。详见
+  [CLAUDE.md 的 Git Commit Messages](CLAUDE.md#git-commit-messages)。
 
 ## Windows 可执行文件
 

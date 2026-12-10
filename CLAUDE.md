@@ -74,6 +74,17 @@ storage onto v3 or IPFS onto v4.
 When asked to commit or push changes to GitHub, use the current branch by
 default. Create a new branch only when the user explicitly requests one.
 
+## Git Commit Messages
+
+Every commit message must follow the Conventional Commits (Angular) convention.
+Use `type: English description` as the first line, for example
+`feat: add repository migration command`. Use a lowercase type such as `build`,
+`chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style`,
+or `test`, followed by a concise English description. Commit messages may have
+long bodies when needed. Write the entire commit message in English, including
+the first line, body, and footers. Keep the first line in the required format
+and separate the body and any footers from it with a blank line.
+
 ## Documentation System
 
 The [next-injective-git-docs repository](https://github.com/Hny0305Lin/next-injective-git-docs)
