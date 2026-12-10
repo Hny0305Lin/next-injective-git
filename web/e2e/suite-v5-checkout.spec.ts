@@ -397,6 +397,7 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   expect(requests).toEqual(["challenge", "order", "payment-submitted", "settle-cypheros", "challenge", "access"]);
   expect(await page.evaluate(() => (window as any).fixturePayments)).toBe(1);
 
+  expect(await buttonSize(close(dialog))).toEqual({ width: 18, height: 18 });
   await close(dialog).focus();
   await page.keyboard.press("Enter");
   await expect(dialog).toBeHidden();
@@ -508,7 +509,8 @@ test.describe("mobile checkout", () => {
     await dialog.getByRole("button", { name: "在此浏览器保存读取密钥" }).click();
     await dialog.getByRole("button", { name: "重新读取" }).click();
     await expect(downloadLink(dialog)).toBeVisible();
-    await close(dialog).click();
+    expect(await buttonSize(close(dialog))).toEqual({ width: 18, height: 18 });
+    await close(dialog).tap();
     await expect(dialog).toBeHidden();
     await expect(redownloadLink(page)).toBeVisible();
     expect(await buttonSize(redownloadLink(page))).toEqual(await buttonSize(paymentDetails(page)));
