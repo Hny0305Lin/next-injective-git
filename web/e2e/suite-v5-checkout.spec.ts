@@ -1,4 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { constants, createCipheriv, createHash, createPublicKey, publicEncrypt, randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { encodeAbiParameters, keccak256, stringToHex, toFunctionSelector } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { suiteV5ReleaseMessage } from "../src/lib/suite-v5";
@@ -13,7 +15,6 @@ const otherBuyer = "0x0000000000000000000000000000000000000004";
 const repo = "fixed-release-fixture";
 const repositoryUrl = "/" + owner + "/" + repo + "?suite=5&directory=" + directory;
 const commit = "a".repeat(40);
-const manifest = { sha256: "b".repeat(64), size: 1024 };
 const resource = "c".repeat(32);
 const publisher = privateKeyToAccount(generatePrivateKey());
 const orderId = "00000000-0000-4000-8000-000000000005";
@@ -27,61 +28,127 @@ const profile = {
   publisher: publisher.address.toLowerCase(), objectOrigin: "https://" + "a".repeat(32) + ".r2.cloudflarestorage.com",
   cypherosTestnet: true,
 };
-const binding = {
+const files = [
+  { path: "docs/" + "long-segment-".repeat(5) + "README.md", bytes: Buffer.from("The tested release contents\n") },
+  { path: "LICENSE", bytes: Buffer.from("Fixture license") },
+];
+const sha256 = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+function makeTar() {
+  const entries = files.map(({ path, bytes }) => {
+    const header = Buffer.alloc(512);
+    header.write(path);
+    header.write(bytes.length.toString(8).padStart(11, "0"), 124);
+    header.write("        ", 148);
+    header.write("0", 156);
+    header.write("ustar", 257);
+    header.write(header.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, "0"), 148);
+    const block = Buffer.alloc(512);
+    bytes.copy(block);
+    return Buffer.concat([header, block]);
+  });
+  return Buffer.concat([...entries, Buffer.alloc(1024)]);
+}
+const archive = makeTar();
+const baseBinding = {
   schema: 1, chainId: 1439, directory, repositoryOwner: owner, repositoryName: repo, sourceCommit: commit,
   repositoryId: keccak256(encodeAbiParameters([{ type: "address" }, { type: "string" }], [owner, repo])),
-  files: [{ path: "README.md", sha256: "d".repeat(64), gitBlobOid: "e".repeat(40) }],
-};
-const catalog = {
-  kind: "fixed-release", title: "Fixture Release", description: "Browser acceptance fixture",
-  filename: "fixture.tar", digest: manifest.sha256, manifest, binding, resource, ...payment,
+  files: files.map(({ path, bytes }) => ({
+    path, sha256: sha256(bytes),
+    gitBlobOid: createHash("sha1").update("blob " + bytes.length + "\0").update(bytes).digest("hex"),
+  })),
 };
 
-async function mockRepository(page: Page) {
-  const signature = await publisher.signMessage({ message: suiteV5ReleaseMessage(profile, resource, manifest, binding) });
+function publication(resourceId = resource, tampered = false) {
+  const key = randomBytes(32);
+  const context = (kind: string) => Buffer.from(JSON.stringify(["igit-v5", 1439, directory, resourceId, kind]));
+  function encrypt(bytes: Buffer, kind: string) {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", key, iv);
+    cipher.setAAD(context(kind));
+    return Buffer.concat([iv, cipher.update(bytes), cipher.final(), cipher.getAuthTag()]);
+  }
+  const bytes = Buffer.from(archive);
+  if (tampered) bytes[512] ^= 1;
+  const payload = encrypt(bytes, "payload");
+  const describe = (data: Buffer) => ({ sha256: sha256(data), size: data.length });
+  const manifestBytes = encrypt(Buffer.from(JSON.stringify({
+    schema: 1, suiteVersion: 5, resource: resourceId, kind: "source-tar",
+    releaseBinding: baseBinding, plaintext: describe(bytes), ciphertext: describe(payload),
+  })), "manifest");
+  const manifest = describe(manifestBytes);
+  const payloadUrl = profile.objectOrigin + "/payload?fixture=1";
+  const manifestUrl = profile.objectOrigin + "/manifest?fixture=1";
+  const signature = publisher.signMessage({ message: suiteV5ReleaseMessage(profile, resourceId, manifest, baseBinding) });
+  return {
+    manifestBytes, manifestUrl, payload, payloadUrl, signature,
+    catalog: {
+      kind: "fixed-release", title: "Fixture Release", description: "Browser acceptance fixture",
+      filename: "fixture.tar", digest: manifest.sha256, manifest, binding: baseBinding, resource: resourceId, ...payment,
+    },
+    envelope: (publicKey: string) => publicEncrypt({
+      key: createPublicKey({ key: Buffer.from(publicKey, "base64url"), format: "der", type: "spki" }),
+      padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256", oaepLabel: context("key"),
+    }, key).toString("base64url"),
+  };
+}
+
+async function mockRepository(page: Page, release: () => ReturnType<typeof publication>) {
   const encode = (types: string[], values: unknown[]) => encodeAbiParameters(types.map(type => ({ type })), values);
-  const calls = new Map([
-    ["suiteVersion()", encode(["uint64"], [5n])],
-    ["state()", encode(["uint8"], [1])],
-    ["configuredChainId()", encode(["uint256"], [1439n])],
-    ["core()", encode(["address"], [core])],
-    ["coreCodeHash()", encode(["bytes32"], [keccak256("0x1234")])],
-    ["moduleId()", encode(["bytes32"], [keccak256(stringToHex("igit.module.repository-core"))])],
-    ["suiteDirectory()", encode(["address"], [directory])],
-    ["repositories(bytes32)", encode(["address", "string", "string", "bool"], [owner, repo, "main", false])],
-    ["refs(bytes32,bytes32)", encode(["bytes20", "bytes32", "uint64", "uint64"],
-      ["0x" + commit, "0x" + manifest.sha256, 1024n, 1n])],
-  ].map(([fn, output]) => [toFunctionSelector(fn), output]));
   await page.route("https://k8s.testnet.json-rpc.injective.network/**", async (route) => {
-    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: {
-      "access-control-allow-origin": "*", "access-control-allow-headers": "content-type",
-    } });
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: apiHeaders });
     const { method, id, params } = route.request().postDataJSON();
+    const calls = new Map([
+      ["suiteVersion()", encode(["uint64"], [5n])],
+      ["state()", encode(["uint8"], [1])],
+      ["configuredChainId()", encode(["uint256"], [1439n])],
+      ["core()", encode(["address"], [core])],
+      ["coreCodeHash()", encode(["bytes32"], [keccak256("0x1234")])],
+      ["moduleId()", encode(["bytes32"], [keccak256(stringToHex("igit.module.repository-core"))])],
+      ["suiteDirectory()", encode(["address"], [directory])],
+      ["repositories(bytes32)", encode(["address", "string", "string", "bool"], [owner, repo, "main", false])],
+      ["refs(bytes32,bytes32)", encode(["bytes20", "bytes32", "uint64", "uint64"],
+        ["0x" + commit, "0x" + release().catalog.digest, BigInt(release().catalog.manifest.size), 1n])],
+    ].map(([fn, output]) => [toFunctionSelector(fn), output]));
     const result = method === "eth_call" ? calls.get(params[0].data.slice(0, 10)) : ({
       eth_chainId: "0x59f", eth_blockNumber: "0x100", eth_getCode: "0x1234", eth_getBalance: "0x0",
     } as Record<string, string>)[method];
-    await route.fulfill({ json: { jsonrpc: "2.0", id, result }, headers: { "access-control-allow-origin": "*" } });
+    await route.fulfill({ json: { jsonrpc: "2.0", id, result }, headers: apiHeaders });
   });
   await page.route(origin + "/api/suite-v5/*", async (route) => {
     const path = new URL(route.request().url()).pathname;
-    if (path.endsWith("/profile")) return route.fulfill({ json: profile, headers: { "access-control-allow-origin": "*" } });
-    if (path.endsWith("/catalog")) return route.fulfill({ json: { release: { ...catalog, signature } },
-      headers: { "access-control-allow-origin": "*" } });
+    if (path.endsWith("/profile")) return route.fulfill({ json: profile, headers: apiHeaders });
+    const { catalog, signature } = release();
+    if (path.endsWith("/catalog")) return route.fulfill({ json: { release: { ...catalog, signature: await signature } }, headers: apiHeaders });
     await route.abort();
   });
+  await page.route(profile.objectOrigin + "/**", route => route.fulfill({
+    headers: apiHeaders, contentType: "application/octet-stream",
+    body: route.request().url() === release().manifestUrl ? release().manifestBytes : release().payload,
+  }));
 }
 
-async function mockRabby(page: Page, chain = "0x59f") {
-  await page.addInitScript(({ buyer, chain }) => {
+const apiHeaders = {
+  "access-control-allow-origin": "*", "access-control-allow-headers": "content-type,x-request-id",
+  "access-control-allow-methods": "POST, OPTIONS, GET",
+};
+
+async function mockRabby(page: Page, initialChain = "0x59f", restore = true) {
+  await page.addInitScript(({ buyer, initialChain, restore, originalTransaction }) => {
     let account = buyer;
+    let chain = initialChain;
     const events = new Map<string, Set<(value: unknown) => void>>();
     const requests: string[] = [];
     const fixture = {
       requests,
       sign: async () => "0x" + "a".repeat(130),
+      send: async () => originalTransaction,
       setAccount(address: string) {
         account = address;
         events.get("accountsChanged")?.forEach(listener => listener([account]));
+      },
+      setChain(id: string) {
+        chain = id;
+        events.get("chainChanged")?.forEach(listener => listener(chain));
       },
     };
     const provider = {
@@ -95,10 +162,14 @@ async function mockRabby(page: Page, chain = "0x59f") {
       },
       async request({ method }: { method: string }) {
         requests.push(method);
-        if (method === "eth_accounts") return [account];
+        if (method === "eth_accounts" || method === "eth_requestAccounts") return [account];
         if (method === "eth_chainId") return chain;
         if (method === "personal_sign") return fixture.sign();
-        if (method === "wallet_switchEthereumChain") throw Object.assign(new Error("Fixture refused switch"), { code: 4001 });
+        if (method === "eth_sendTransaction") return fixture.send();
+        if (method === "wallet_switchEthereumChain") {
+          if (chain === "0x59f") return null;
+          throw Object.assign(new Error("Fixture refused switch"), { code: 4001 });
+        }
         throw new Error("Unexpected wallet method " + method);
       },
     };
@@ -107,96 +178,345 @@ async function mockRabby(page: Page, chain = "0x59f") {
       ethereum: { request: async () => { throw new Error("Checkout used the wrong wallet."); } },
       checkoutFixture: fixture,
     });
-    localStorage.setItem("igit-wallet-provider", "rabby");
-  }, { buyer, chain });
+    if (restore) localStorage.setItem("igit-wallet-provider", "rabby");
+  }, { buyer, initialChain, restore, originalTransaction });
 }
 
-async function openCheckout(page: Page) {
-  await page.goto(repositoryUrl);
-  await page.getByRole("button", { name: "购买并解锁" }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText("0.1 WINJ");
-  return dialog;
+async function mockPaymentModule(page: Page, useFundingWallet = false) {
+  await page.route("**/release-payment.mjs*", route => route.fulfill({
+    contentType: "text/javascript",
+    body: [
+      "export const paymentIdentity = async () => ({});",
+      "export const scanPool = async () => ({ notes: [{ value: 100000000000000000n }] });",
+      "export const relayerStatus = async () => {};",
+      "export const preparePayment = async () => ({ outputs: ['42'] });",
+      "export const getPaymentBlock = async () => 256;",
+      "export const submitPayment = async () => { window.fixturePayments = (window.fixturePayments ?? 0) + 1; return " + JSON.stringify(originalTransaction) + "; };",
+      "export const confirmPayment = async () => true;",
+      ...(useFundingWallet ? [
+        "export const scanPool = async () => ({ notes: [] });",
+        "export const prepareDeposit = async () => ({ commitment: '43' });",
+        "export const fundingStep = async () => ({ functionName: 'approve' });",
+        "export async function sendFunding(wallet, _, check, beforeSend) { check(); await beforeSend(); check(); return wallet.sendTransaction({}); }",
+      ] : []),
+    ].filter(line => !useFundingWallet || !line.includes("notes: [{")).join("\n"),
+  }));
 }
 
-async function loadFixtureKey(page: Page, previousKey?: Awaited<ReturnType<typeof encryptionIdentity>>) {
-  const key = previousKey ?? await encryptionIdentity();
-  if (!previousKey) await page.getByRole("button", { name: "已有订单或读取密钥" }).click();
-  await page.getByLabel(previousKey ? "载入设备上的读取密钥" : "载入读取密钥", { exact: true }).setInputFiles({
-    name: "fixture-reading-key.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(key)),
-  });
-  await expect(page.getByRole("status")).toContainText("读取密钥已载入");
-  return key;
-}
-
-const apiHeaders = {
-  "access-control-allow-origin": "*", "access-control-allow-headers": "content-type,x-request-id",
-  "access-control-allow-methods": "POST, OPTIONS",
-};
-
-test.beforeEach(async ({ page }) => {
-  await mockRepository(page);
-});
-test("reuses Rabby, recovers a submitted order and serializes repeated clicks while finality is pending", async ({ page }) => {
+async function mockOrders(page: Page, release: () => ReturnType<typeof publication>) {
   const requests: string[] = [];
-  let publicKey = "";
-  let releaseSettle: () => void = () => {};
-  const blocked = new Promise<void>((resolve) => { releaseSettle = resolve; });
-  await mockRabby(page);
+  const state = { key: "", status: "" as "" | "pending" | "submitted" | "settled", pending: false, failRecovery: false };
+  const grant = { grantId: "fixture-grant", receipt: { transaction: originalTransaction, block: "256" } };
+  const order = () => ({
+    id: orderId, status: state.status, buyer, recipient: "a".repeat(64), publicKey: state.key,
+    resource: release().catalog.resource, digest: release().catalog.digest, ...payment,
+    ...(state.status === "submitted" && { transaction: originalTransaction }),
+    ...(state.status === "settled" && grant),
+  });
   await page.route(origin + "/api/suite-v5/api/*", async route => {
     const path = route.request().url().split("/").at(-1)!;
     if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: apiHeaders });
     requests.push(path);
     const input = route.request().postDataJSON();
     expect(JSON.stringify(input)).not.toContain("privateKey");
-    if (path === "challenge") return route.fulfill({ headers: apiHeaders, json: { nonce: "a".repeat(64), expires: Date.now() + 60_000 } });
-    if (path === "order") return route.fulfill({ headers: apiHeaders, json: {
-      id: orderId, buyer, recipient: "a".repeat(64), publicKey, resource, digest: manifest.sha256, ...payment,
-      status: "submitted", transaction: originalTransaction,
-    } });
-    expect(path).toBe("settle-cypheros");
-    expect(input.transaction).toBe(originalTransaction);
-    await blocked;
-    return route.fulfill({ status: 409, headers: apiHeaders, json: { code: "PAYMENT_PENDING" } });
+    const send = (json: unknown, status = 200) => route.fulfill({ headers: apiHeaders, json, status });
+    switch (path) {
+      case "challenge": return send({ nonce: "a".repeat(64), expires: Date.now() + 60_000 });
+      case "order":
+        if (state.key && state.key !== input.publicKey) return send({ code: "READING_KEY_MISMATCH" }, 409);
+        state.key = input.publicKey;
+        state.status ||= "pending";
+        return send(order());
+      case "payment-submitted":
+        expect(input.transaction).toBe(originalTransaction);
+        state.status = "submitted";
+        return send(order());
+      case "settle-cypheros":
+        expect(input.transaction).toBe(originalTransaction);
+        if (state.pending) return send({ code: "PAYMENT_PENDING" }, 409);
+        state.status = "settled";
+        return send(grant);
+      case "release-orders":
+        return send({ orders: state.status && input.wallet === buyer
+          ? [{ ...order(), keyMatches: input.publicKey === state.key }] : [] });
+      case "release-recover":
+        if (state.failRecovery) return send({ code: "REQUEST_FAILED" }, 409);
+        expect(state.status).toBe("settled");
+        state.key = input.publicKey;
+        return send({ orderId, ...grant });
+      case "access": {
+        if (state.status !== "settled" || input.publicKey !== state.key) return send({}, 403);
+        const { catalog, signature, envelope, manifestUrl, payloadUrl } = release();
+        return send({ manifest: { ...catalog.manifest, url: manifestUrl }, signature: await signature,
+          releaseBinding: catalog.binding, envelope: envelope(input.publicKey), payloadUrl });
+      }
+      default: throw new Error("Unexpected API route " + path);
+    }
   });
-  const dialog = await openCheckout(page);
-  await expect(dialog).toContainText("Rabby");
-  await expect(dialog.getByRole("button", { name: "连接钱包" })).toHaveCount(0);
-  const key = await loadFixtureKey(page);
-  publicKey = key.publicKey;
-  await dialog.getByRole("button", { name: "继续结账" }).evaluate((button: HTMLButtonElement) => {
-    button.click();
-    button.click();
+  return { requests, state };
+}
+
+const dialogFor = (page: Page) => page.getByRole("dialog");
+const close = (dialog: Locator) => dialog.getByRole("button", { name: "关闭付款弹窗" });
+const purchaseTrigger = (page: Page) => page.getByRole("button", { name: "购买并解锁" });
+const readTrigger = (page: Page) => page.getByRole("button", { name: "重新读取", exact: true });
+const recovery = (dialog: Locator) => dialog.getByRole("button", { name: "订单详情与恢复" });
+const downloadLink = (dialog: Locator) => dialog.getByRole("link", { name: "下载 .tar" });
+
+async function openCheckout(page: Page) {
+  await page.goto(repositoryUrl);
+  await purchaseTrigger(page).click();
+  const dialog = dialogFor(page);
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("heading", { level: 2 })).toHaveText("Injective CypherOS Payment System");
+  await expect(dialog.getByText("固定 Release · 0.1 WINJ", { exact: true })).toBeVisible();
+  return dialog;
+}
+
+async function importKey(dialog: Locator, key: object) {
+  const details = recovery(dialog);
+  if ((await details.getAttribute("aria-expanded")) === "false") await details.click();
+  await dialog.getByLabel("导入读取密钥").setInputFiles({
+    name: "igit-v5-reading-key.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(key)),
   });
-  try {
-    await expect.poll(() => requests).toEqual(["challenge", "order", "settle-cypheros"]);
-    await expect(dialog.getByRole("button", { name: "正在处理…" })).toBeDisabled();
-    await expect(dialog.getByRole("link", { name: /下载/ })).toHaveCount(0);
-  } finally {
-    releaseSettle();
-  }
-  await expect(dialog.getByRole("alert")).toContainText("PAYMENT_PENDING");
-  await expect(dialog.getByRole("alert")).toContainText("Request ID");
-  await expect(dialog.getByRole("button", { name: "查询原交易" })).toBeEnabled();
-  await expect(dialog.getByRole("link", { name: /下载/ })).toHaveCount(0);
-  const methods = await page.evaluate(() => (window as any).checkoutFixture.requests as string[]);
-  expect(methods.filter(method => method === "personal_sign")).toHaveLength(2);
-  expect(methods).not.toContain("eth_requestAccounts");
-  expect(methods).not.toContain("eth_sendTransaction");
+}
+
+async function checkLayout(dialog: Locator) {
+  const bounds = await dialog.evaluate(node => {
+    const rect = node.getBoundingClientRect();
+    const body = node.querySelector<HTMLElement>(".suite-v5-checkout-body")!;
+    const bodyRect = body.getBoundingClientRect();
+    const contentRect = body.firstElementChild!.getBoundingClientRect();
+    return {
+      horizontal: rect.left - (innerWidth - rect.right),
+      vertical: rect.top - (innerHeight - rect.bottom),
+      padding: (contentRect.left - bodyRect.left) - (bodyRect.right - contentRect.right),
+      bodyOverflowX: body.scrollWidth - body.clientWidth,
+    };
+  });
+  expect(Math.abs(bounds.horizontal)).toBeLessThanOrEqual(2);
+  expect(Math.abs(bounds.vertical)).toBeLessThanOrEqual(2);
+  expect(Math.abs(bounds.padding)).toBeLessThanOrEqual(2);
+  expect(bounds.bodyOverflowX).toBeLessThanOrEqual(1);
+}
+
+async function assertCloseOnly(page: Page, dialog: Locator, touch = false) {
   await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
-  await expect(page.getByRole("button", { name: "购买并解锁" })).toBeFocused();
-  await page.reload();
-  await page.getByRole("button", { name: "购买并解锁" }).click();
-  await loadFixtureKey(page, key);
+  await expect(dialog).toBeVisible();
+  if (touch) await page.touchscreen.tap(3, 3);
+  else await page.mouse.click(3, 3);
+  await expect(dialog).toBeVisible();
+}
+
+test("purchases once, verifies the downloaded tar, and reads through reload and browser tab reopen", async ({ page, context }) => {
+  const release = publication();
+  await mockRepository(page, () => release);
+  await mockRabby(page);
+  await mockPaymentModule(page);
+  const { requests } = await mockOrders(page, () => release);
+  const dialog = await openCheckout(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await checkLayout(dialog);
+  await assertCloseOnly(page, dialog);
+  await dialog.getByRole("button", { name: "生成读取密钥" }).click();
+  await dialog.getByRole("button", { name: "在此浏览器保存读取密钥" }).click();
+  await expect(dialog.getByText("密钥已保存在此浏览器")).toBeVisible();
   await dialog.getByRole("button", { name: "继续结账" }).click();
-  await expect(dialog.getByRole("button", { name: "查询原交易" })).toBeEnabled();
-  expect(requests).toEqual(["challenge", "order", "settle-cypheros", "challenge", "order", "settle-cypheros"]);
+  const receipt = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "确认支付 0.1 WINJ" }).click();
+  const downloaded = await receipt;
+  expect(downloaded.suggestedFilename()).toBe("fixture.tar");
+  const bytes = await readFile((await downloaded.path())!);
+  expect(bytes).toEqual(archive);
+  await expect(dialog.getByText(sha256(bytes), { exact: true })).toBeVisible();
+  await expect(dialog.getByText(bytes.length.toLocaleString() + " 字节", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("包内文件 · 2 个")).toBeVisible();
+  let offset = 0;
+  for (const { path } of files) {
+    const size = Number.parseInt(bytes.subarray(offset + 124, offset + 135).toString(), 8);
+    const row = dialog.getByRole("row", { name: new RegExp(path) });
+    await expect(row).toContainText(size + " 字节");
+    await expect(row).toContainText(sha256(bytes.subarray(offset + 512, offset + 512 + size)));
+    offset += 512 + Math.ceil(size / 512) * 512;
+  }
+  await expect(dialog.getByText("无扩展名", { exact: true })).toBeVisible();
+  await expect(downloadLink(dialog)).toBeVisible();
+  await checkLayout(dialog);
+  await assertCloseOnly(page, dialog);
+  expect(requests).toEqual(["challenge", "order", "payment-submitted", "settle-cypheros", "challenge", "access"]);
+  expect(await page.evaluate(() => (window as any).fixturePayments)).toBe(1);
+
+  await close(dialog).focus();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await readTrigger(page).click();
+  requests.length = 0;
+  await dialogFor(page).getByRole("button", { name: "重新读取" }).click();
+  await expect(downloadLink(dialogFor(page))).toBeVisible();
+  expect(requests).toEqual(["challenge", "access"]);
+  expect(await page.evaluate(() => (window as any).fixturePayments)).toBeUndefined();
+  expect(await page.evaluate(() => (window as any).checkoutFixture.requests)).not.toContain("eth_sendTransaction");
+
+  const reopened = await context.newPage();
+  await mockRepository(reopened, () => release);
+  await mockRabby(reopened);
+  await page.close();
+  await reopened.goto(repositoryUrl);
+  await expect(readTrigger(reopened)).toBeEnabled();
+});
+
+test("imports an old backup and validates the original order with a signature", async ({ page }) => {
+  const release = publication();
+  const key = await encryptionIdentity();
+  await page.addInitScript(({ directory, resource }) =>
+    localStorage.setItem(["igit-v5-release-key", directory, resource].join(":"), "saved"), { directory, resource });
+  await mockRepository(page, () => release);
+  await mockRabby(page);
+  const { requests, state } = await mockOrders(page, () => release);
+  Object.assign(state, { key: key.publicKey, status: "settled" });
+  const dialog = await openCheckout(page);
+  await expect(dialog.getByText("密钥已保存在此浏览器")).toHaveCount(0);
+  await importKey(dialog, { broken: true });
+  await expect(dialog.getByRole("alert")).toContainText("KEY-INVALID");
+  await importKey(dialog, key);
+  await expect(dialog.getByText("读取密钥已载入。", { exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "继续结账" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "签名查询原订单" }).click();
+  await dialog.getByRole("button", { name: "重新读取" }).click();
+  await expect(downloadLink(dialog)).toBeVisible();
+  expect(requests).toEqual(["challenge", "release-orders", "challenge", "access"]);
+});
+
+test.describe("mobile checkout", () => {
+  test.use({ viewport: { width: 390, height: 650 }, hasTouch: true, reducedMotion: "reduce" });
+
+  test("recovers a lost key and isolates wallet, chain and Release state", async ({ page }) => {
+    let release = publication();
+    await mockRepository(page, () => release);
+    await mockRabby(page);
+    const { requests, state } = await mockOrders(page, () => release);
+    Object.assign(state, { key: (await encryptionIdentity()).publicKey, status: "settled" });
+    const dialog = await openCheckout(page);
+    await recovery(dialog).click();
+    await dialog.getByRole("button", { name: "签名查询原订单" }).click();
+    const recover = dialog.getByRole("button", { name: "核验原订单并恢复密钥" });
+    await expect(recover).toBeEnabled();
+    await checkLayout(dialog);
+    await assertCloseOnly(page, dialog, true);
+    await recover.click();
+    await dialog.getByRole("button", { name: "在此浏览器保存读取密钥" }).click();
+    await dialog.getByRole("button", { name: "重新读取" }).click();
+    await expect(downloadLink(dialog)).toBeVisible();
+    await checkLayout(dialog);
+    await assertCloseOnly(page, dialog, true);
+    const container = dialog.locator('[data-slot="table-container"]');
+    expect(await container.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+    await container.evaluate(node => { node.scrollLeft = node.scrollWidth; });
+    expect(await container.evaluate(node => node.scrollLeft)).toBeGreaterThan(0);
+    await expect(close(dialog)).toBeInViewport();
+    const activeKey = state.key;
+    state.failRecovery = true;
+    await dialog.getByRole("button", { name: "生成恢复密钥" }).click();
+    await expect(dialog.getByText(/候选密钥会/)).toBeVisible();
+    await dialog.getByRole("button", { name: "签名查询原订单" }).click();
+    await recover.click();
+    await expect(dialog.getByRole("alert")).toContainText("REQUEST_FAILED");
+    expect(state.key).toBe(activeKey);
+    await page.evaluate((otherBuyer) => (window as any).checkoutFixture.setAccount(otherBuyer), otherBuyer);
+    await expect(downloadLink(dialog)).toHaveCount(0);
+    await expect(dialog.getByText("付款已核验")).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "生成读取密钥" })).toBeEnabled();
+    await page.evaluate((buyer) => (window as any).checkoutFixture.setAccount(buyer), buyer);
+    await expect(dialog.getByRole("button", { name: "重新读取" })).toBeEnabled();
+    await page.evaluate(() => (window as any).checkoutFixture.setChain("0x1"));
+    await expect(dialog.getByRole("button", { name: "切换到链 1439" })).toBeEnabled();
+    await expect(dialog.getByRole("button", { name: "重新读取" })).toHaveCount(0);
+    await page.evaluate(() => (window as any).checkoutFixture.setChain("0x59f"));
+    await expect(dialog.getByRole("button", { name: "重新读取" })).toBeEnabled();
+    await close(dialog).click();
+    release = publication("e".repeat(32));
+    await page.reload();
+    await purchaseTrigger(page).click();
+    await expect(dialog.getByRole("button", { name: "生成读取密钥" })).toBeEnabled();
+    await expect(downloadLink(dialog)).toHaveCount(0);
+    expect(requests).not.toContain("order");
+    expect(requests).not.toContain("settle-cypheros");
+  });
+});
+
+test("resumes a submitted transaction through close and refresh without an order probe", async ({ page }) => {
+  const release = publication();
+  await mockRepository(page, () => release);
+  await mockRabby(page);
+  const { requests, state } = await mockOrders(page, () => release);
+  const key = await encryptionIdentity();
+  Object.assign(state, { key: key.publicKey, status: "submitted", pending: true });
+  const dialog = await openCheckout(page);
+  await importKey(dialog, key);
+  await expect(dialog.getByText("读取密钥已载入。", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "在此浏览器保存读取密钥" }).click();
+  await dialog.getByRole("button", { name: "签名查询原订单" }).click();
+  const query = dialog.getByRole("button", { name: "查询原交易" });
+  await query.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+  await expect(dialog.getByRole("alert")).toContainText("PAYMENT_PENDING");
+  await expect(query).toBeEnabled();
+  expect(requests).toEqual(["challenge", "release-orders", "settle-cypheros"]);
+  await page.reload();
+  await purchaseTrigger(page).click();
+  await expect(query).toBeEnabled();
+  state.pending = false;
+  await query.click();
+  await expect(downloadLink(dialog)).toBeVisible();
+  expect(requests).toEqual(["challenge", "release-orders", "settle-cypheros", "settle-cypheros", "challenge", "access"]);
   expect(await page.evaluate(() => (window as any).checkoutFixture.requests)).not.toContain("eth_sendTransaction");
 });
 
-test("wrong chain blocks signing and wallet refusal retains the switch action", async ({ page }) => {
+test("closing during a wallet transaction preserves the returned hash and prevents continued spending", async ({ page }) => {
+  const release = publication();
+  await mockRepository(page, () => release);
+  await mockRabby(page);
+  await mockPaymentModule(page, true);
+  const { requests } = await mockOrders(page, () => release);
+  const dialog = await openCheckout(page);
+  await dialog.getByRole("button", { name: "生成读取密钥" }).click();
+  await dialog.getByRole("button", { name: "继续结账" }).click();
+  await page.evaluate(() => {
+    const fixture = (window as any).checkoutFixture;
+    fixture.send = () => new Promise(resolve => { fixture.resolveSend = resolve; });
+  });
+  await dialog.getByRole("button", { name: "确认支付 0.1 WINJ" }).click();
+  await expect.poll(() => page.evaluate(() => Boolean((window as any).checkoutFixture.resolveSend))).toBe(true);
+  await close(dialog).click();
+  await page.evaluate(transaction => (window as any).checkoutFixture.resolveSend(transaction), originalTransaction);
+  const fundingKey = ["igit-cypheros", 1439, directory, buyer, "funding"].join(":");
+  await expect.poll(() => page.evaluate(key => localStorage.getItem(key), fundingKey)).toBe(JSON.stringify({ transaction: originalTransaction }));
+  await purchaseTrigger(page).click();
+  await expect(dialog.getByRole("button", { name: "继续原订单" })).toBeEnabled();
+  expect(requests).toEqual(["challenge", "order"]);
+  expect(await page.evaluate(() => (window as any).fixturePayments)).toBeUndefined();
+});
+
+test("failed archive verification leaves a read retry and no download", async ({ page }) => {
+  const release = publication(resource, true);
+  await mockRepository(page, () => release);
+  await mockRabby(page);
+  const { state } = await mockOrders(page, () => release);
+  const key = await encryptionIdentity();
+  Object.assign(state, { key: key.publicKey, status: "settled" });
+  const dialog = await openCheckout(page);
+  await importKey(dialog, key);
+  await expect(dialog.getByText("读取密钥已载入。", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "签名查询原订单" }).click();
+  await dialog.getByRole("button", { name: "重新读取" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("RELEASE_ARCHIVE_INVALID");
+  await expect(downloadLink(dialog)).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "重新读取" })).toBeEnabled();
+});
+
+test("wrong chain blocks signing and wallet switch rejection remains actionable", async ({ page }) => {
+  const release = publication();
+  await mockRepository(page, () => release);
   await mockRabby(page, "0x1");
   const dialog = await openCheckout(page);
   await expect(dialog).toContainText("网络不匹配");
@@ -206,65 +526,196 @@ test("wrong chain blocks signing and wallet refusal retains the switch action", 
   expect(await page.evaluate(() => (window as any).checkoutFixture.requests)).not.toContain("personal_sign");
 });
 
-test("changing account during a signature prevents posting the stale order", async ({ page }) => {
-  let posted = 0;
-  await mockRabby(page);
-  await page.route(origin + "/api/suite-v5/api/*", route => {
-    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: apiHeaders });
-    if (!route.request().url().endsWith("/challenge")) posted++;
-    return route.fulfill({ headers: apiHeaders, json: { nonce: "a".repeat(64), expires: Date.now() + 60_000 } });
+async function mockWalletConnectSdk(page: Page) {
+  await page.route("**/src/lib/walletconnect.ts*", async route => {
+    const response = await route.fetch();
+    const body = (await response.text())
+      .replaceAll("import.meta.env.VITE_WALLETCONNECT_PROJECT_ID", '"fixture-project"')
+      .replace(/import\("[^"]*@walletconnect_ethereum-provider[^"]*"\)/g, 'import("/fixture-walletconnect-sdk.js")');
+    await route.fulfill({ response, body });
   });
-  const dialog = await openCheckout(page);
-  await loadFixtureKey(page);
-  await page.evaluate(() => {
-    const fixture = (window as any).checkoutFixture;
-    fixture.sign = () => new Promise<string>((resolve) => { fixture.resolve = resolve; });
-  });
-  await dialog.getByRole("button", { name: "继续结账" }).click();
-  await expect.poll(() => page.evaluate(() => Boolean((window as any).checkoutFixture.resolve))).toBe(true);
-  await page.evaluate((next) => {
-    const fixture = (window as any).checkoutFixture;
-    fixture.setAccount(next);
-    fixture.resolve("0x" + "a".repeat(130));
-  }, otherBuyer);
-  await expect(dialog.getByRole("alert")).toContainText("WALLET-SESSION-CHANGED");
-  expect(posted).toBe(0);
+  await page.route("**/fixture-walletconnect-sdk.js", route => route.fulfill({
+    contentType: "text/javascript",
+    body: [
+      "const fixture = window.fixtureWalletConnect = { attempts: [], disconnects: [], cleanups: [], expired: [], providers: [] };",
+      "const buyer = " + JSON.stringify(buyer) + ";",
+      "export default class Provider {",
+      "  static async init({ customStoragePrefix }) {",
+      "    const provider = new Provider(customStoragePrefix); fixture.providers.push(provider); return provider;",
+      "  }",
+      "  constructor(prefix) {",
+      "    this.prefix = prefix; this.accounts = []; this.events = new Map(); this.isWalletConnect = true;",
+      "    this.signer = {",
+      "      client: { proposal: { getAll: () => this.pending ? [{ id: this.pending }] : [] },",
+      "        core: { expirer: { set: id => fixture.expired.push(id) }, relayer: { transportClose: async () => {} } } },",
+      "      cleanupPendingPairings: async () => { fixture.cleanups.push(prefix); },",
+      "    };",
+      "  }",
+      "  on(event, fn) { if (!this.events.has(event)) this.events.set(event, new Set()); this.events.get(event).add(fn); }",
+      "  off(event, fn) { this.events.get(event)?.delete(fn); }",
+      "  async request({ method }) {",
+      "    if (method === 'eth_chainId') return 1439;",
+      "    if (method === 'eth_accounts') return this.accounts;",
+      "    throw new Error(method);",
+      "  }",
+      "  async connect() {",
+      "    const id = fixture.attempts.length + 1; this.pending = id;",
+      "    const listeners = [...(this.events.get('display_uri') ?? [])];",
+      "    await new Promise((resolve, reject) => {",
+      "      const emit = uri => listeners.forEach(fn => fn(uri));",
+      "      fixture.attempts.push({ prefix: this.prefix, emit,",
+      "        approve: (address = buyer) => { this.pending = 0; this.accounts = [address]; this.session = { topic: 'session-' + id }; resolve(); },",
+      "        reject: () => { this.pending = 0; reject(new Error('fixture denied the request')); } });",
+      "      emit('wc:fixture-' + id);",
+      "    });",
+      "  }",
+      "  async disconnect() {",
+      "    fixture.disconnects.push(this.session?.topic); this.session = undefined; this.accounts = [];",
+      "  }",
+      "}",
+    ].join("\n"),
+  }));
+}
+
+test("both WalletConnect entries cancel, immediately reopen, isolate late approvals and reuse valid sessions", async ({ page }) => {
+  const release = publication();
+  await mockRepository(page, () => release);
+  await mockWalletConnectSdk(page);
+  await mockRabby(page, "0x59f", false);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(repositoryUrl);
+  const dialog = dialogFor(page);
+  const globalOpen = page.getByRole("button", { name: "Connect wallet", exact: true });
+  const start = () => dialog.getByRole("button", { name: "Scan with WalletConnect" }).click();
+  const qr = dialog.getByRole("img", { name: "WalletConnect pairing QR code" });
+  const qrPath = async () => qr.locator("path").last().getAttribute("d");
+
+  await globalOpen.click();
+  await start();
+  await expect(qr).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel pairing" }).click();
+  await start();
+  await expect(qr).toBeVisible();
+  const second = await qrPath();
+  await page.evaluate(() => (window as any).fixtureWalletConnect.attempts[0].emit("wc:late-uri"));
+  expect(await qrPath()).toBe(second);
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+
+  await page.setViewportSize({ width: 390, height: 650 });
+  await purchaseTrigger(page).click();
+  await dialog.getByRole("button", { name: "尚未连接钱包" }).press("Enter");
+  await expect(dialog.getByRole("heading", { name: "选择付款钱包" })).toBeVisible();
+  await checkLayout(dialog);
+  await start();
+  await expect(qr).toBeVisible();
+  const third = await qrPath();
+  expect(third).not.toBe(second);
+  await assertCloseOnly(page, dialog);
+  await page.evaluate(otherBuyer => (window as any).fixtureWalletConnect.attempts[1].approve(otherBuyer), otherBuyer);
+  await expect.poll(() => page.evaluate(() => (window as any).fixtureWalletConnect.disconnects)).toEqual(["session-2"]);
+  expect(await qrPath()).toBe(third);
+  await page.evaluate(() => (window as any).fixtureWalletConnect.attempts[2].reject());
+  await expect(dialog.getByText("Pairing is unavailable. Try again.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Back to wallets" }).click();
+  await start();
+  await expect(qr).toBeVisible();
+  await dialog.getByRole("button", { name: "返回付款" }).click();
+  await dialog.getByRole("button", { name: "连接钱包", exact: true }).click();
+  await start();
+  await expect(qr).toBeVisible();
+  await page.evaluate(() => (window as any).fixtureWalletConnect.attempts[4].approve());
+  await expect(dialog.getByText(/WalletConnect · 0x000000…0003/)).toBeVisible();
+  await close(dialog).click();
+
+  // Exercise the actual shared pairing logic with an already approved provider.
+  expect(await page.evaluate(async () => {
+    const { connectWalletConnect } = await import("/src/lib/walletconnect.ts");
+    const provider = await connectWalletConnect(() => {});
+    return provider.session?.topic;
+  })).toBe("session-5");
+  expect(await page.evaluate(() => (window as any).fixtureWalletConnect.attempts.length)).toBe(5);
+  expect(await page.evaluate(() => [...new Set((window as any).fixtureWalletConnect.expired)])).toEqual([1, 2, 4]);
+
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.getByRole("button", { name: /WalletConnect · inj1/ }).click();
+  await page.getByRole("button", { name: "Disconnect", exact: true }).click();
+  await globalOpen.click();
+  await start();
+  await expect(qr).toBeVisible();
+  await page.evaluate(() => (window as any).fixtureWalletConnect.attempts[5].approve());
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: /WalletConnect · inj1/ }).click();
+  await page.getByRole("button", { name: "Disconnect", exact: true }).click();
+
+  await purchaseTrigger(page).click();
+  await dialog.getByRole("button", { name: "尚未连接钱包" }).press("Space");
+  await dialog.getByRole("button", { name: "Connect Rabby" }).click();
+  await expect(dialog.getByText(/Rabby · 0x000000…0003/)).toBeVisible();
+  expect(await page.evaluate(() => (window as any).checkoutFixture.requests)).toContain("eth_requestAccounts");
 });
 
-test("mobile layout presents WalletConnect QR, cancels on Escape, and reuses an approved session", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.route("**/src/lib/walletconnect.ts*", route => route.fulfill({ contentType: "text/javascript", body: [
-    'export const WALLETCONNECT_ID = "walletconnect"; export const WALLETCONNECT_LABEL = "WalletConnect";',
-    'export const walletConnectConfigured = () => true; export const restoreWalletConnect = async () => null;',
-    'export const disconnectWalletConnect = async () => {};',
-    'export class WalletConnectPairingCancelledError extends Error {}',
-    'let cancel; export const cancelWalletConnectPairing = () => cancel?.();',
-    'export function connectWalletConnect(onUri) { return new Promise((resolve, reject) => {',
-    '  onUri("wc:fixture-pairing");',
-    '  cancel = () => { window.cancelledFixturePairing = true; reject(new WalletConnectPairingCancelledError()); };',
-    '  window.approveFixturePairing = () => resolve({ isWalletConnect: true, accounts: [' + JSON.stringify(buyer) + '],',
-    '    request: ({ method }) => { if (method === "eth_chainId") return 1439; throw new Error(method); } });',
-    '}); }',
-  ].join("\n") }));
+test("closing the payment confirmation cancels it and keeps the original order", async ({ page }) => {
+  const release = publication();
+  await mockRepository(page, () => release);
+  await mockRabby(page);
+  await mockPaymentModule(page);
+  const { requests } = await mockOrders(page, () => release);
   const dialog = await openCheckout(page);
-  await dialog.getByRole("button", { name: "连接钱包" }).click();
-  await dialog.getByRole("button", { name: "Scan with WalletConnect" }).click();
-  await expect(dialog.getByText(/supports Injective EVM testnet \(chain 1439\)/)).toBeVisible();
-  await expect(dialog.getByRole("img", { name: "WalletConnect pairing QR code" })).toBeVisible();
-  const rect = await dialog.boundingBox();
-  expect(rect!.x).toBeGreaterThanOrEqual(0);
-  expect(rect!.x + rect!.width).toBeLessThanOrEqual(390);
-  expect(rect!.y + rect!.height).toBeLessThanOrEqual(844);
-  expect(await dialog.evaluate(node => getComputedStyle(node).animationName)).toBe("none");
-  await page.keyboard.press("Escape");
+  await dialog.getByRole("button", { name: "生成读取密钥" }).click();
+  await dialog.getByRole("button", { name: "继续结账" }).click();
+  const confirm = dialog.getByRole("button", { name: "确认支付 0.1 WINJ" });
+  await expect(confirm).toBeVisible();
+  await assertCloseOnly(page, dialog);
+  await close(dialog).click();
   await expect(dialog).toBeHidden();
-  expect(await page.evaluate(() => (window as any).cancelledFixturePairing)).toBe(true);
-  await page.getByRole("button", { name: "购买并解锁" }).click();
-  await dialog.getByRole("button", { name: "连接钱包" }).click();
-  await dialog.getByRole("button", { name: "Scan with WalletConnect" }).click();
-  await expect(dialog.getByRole("img", { name: "WalletConnect pairing QR code" })).toBeVisible();
-  await page.evaluate(() => (window as any).approveFixturePairing());
-  await expect(dialog.getByText("WalletConnect · " + buyer.slice(0, 8) + "…" + buyer.slice(-4))).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "生成并下载读取密钥" })).toBeEnabled();
+  await purchaseTrigger(page).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "继续原订单" })).toBeEnabled();
+  expect(requests).toEqual(["challenge", "order"]);
+  expect(await page.evaluate(() => (window as any).fixturePayments)).toBeUndefined();
+});
+
+test("unavailable browser storage still allows backup import and signed read", async ({ page }) => {
+  const release = publication();
+  await mockRepository(page, () => release);
+  await mockRabby(page);
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "indexedDB", { get: () => { throw new Error("Storage unavailable in fixture"); } });
+  });
+  const { requests, state } = await mockOrders(page, () => release);
+  const key = await encryptionIdentity();
+  Object.assign(state, { key: key.publicKey, status: "settled" });
+  const dialog = await openCheckout(page);
+  await expect(dialog.getByText(/浏览器存储不可用/)).toBeVisible();
+  await importKey(dialog, key);
+  await expect(dialog.getByText("读取密钥已载入。", { exact: true })).toBeVisible();
+  const backup = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "下载读取密钥" }).click();
+  expect(JSON.parse(await readFile((await (await backup).path())!, "utf8"))).toEqual(key);
+  await dialog.getByRole("button", { name: "签名查询原订单" }).click();
+  await dialog.getByRole("button", { name: "重新读取" }).click();
+  await expect(downloadLink(dialog)).toBeVisible();
+  expect(requests).toEqual(["challenge", "release-orders", "challenge", "access"]);
+});
+
+test("changing account while a signature is open prevents posting the stale order", async ({ page }) => {
+  const release = publication();
+  await mockRepository(page, () => release);
+  await mockRabby(page);
+  const { requests } = await mockOrders(page, () => release);
+  const dialog = await openCheckout(page);
+  await dialog.getByRole("button", { name: "生成读取密钥" }).click();
+  await page.evaluate(() => {
+    const fixture = (window as any).checkoutFixture;
+    fixture.sign = () => new Promise(resolve => { fixture.resolveSign = resolve; });
+  });
+  await dialog.getByRole("button", { name: "继续结账" }).click();
+  await expect.poll(() => page.evaluate(() => Boolean((window as any).checkoutFixture.resolveSign))).toBe(true);
+  await page.evaluate(next => {
+    const fixture = (window as any).checkoutFixture;
+    fixture.setAccount(next);
+    fixture.resolveSign("0x" + "a".repeat(130));
+  }, otherBuyer);
+  await expect(dialog.getByRole("button", { name: "生成读取密钥" })).toBeEnabled();
+  expect(requests).toEqual(["challenge"]);
 });

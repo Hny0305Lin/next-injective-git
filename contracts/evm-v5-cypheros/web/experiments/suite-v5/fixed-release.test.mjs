@@ -379,7 +379,7 @@ test('fixed Release order, buyer-signed CypherOS verification, envelope delivery
   await assert.rejects(authorize(profile, other, wrongKey, resource, 'release-recover/' + order.id), /Access denied/);
   assert.deepEqual(await authorize(profile, other, wrongKey, resource, 'release-orders'),
     { orders: [{ id: otherOrder.id, status: 'pending', transaction: legacyTransaction,
-      paymentCode: 'PAYMENT_UNFINALIZED', paymentReceipt: pendingPayment.paymentReceipt }] });
+      paymentCode: 'PAYMENT_UNFINALIZED', paymentReceipt: pendingPayment.paymentReceipt, keyMatches: true }] });
   await assert.rejects(authorize(profile, buyer, wrongKey, resource, 'order'),
     error => error.status === 409 && error.code === 'READING_KEY_MISMATCH' && !!error.requestId);
   // Preserve recovery coverage for duplicate orders created by older deployments.

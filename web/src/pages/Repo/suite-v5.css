@@ -144,12 +144,106 @@
 }
 
 .suite-v5-checkout-popup {
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  gap: 0;
   max-height: calc(100dvh - 2rem);
+  overflow: hidden;
+  padding: 0;
+  --checkout-padding: clamp(1rem, 4vw, 1.5rem);
+  box-shadow: 0 1.5rem 5rem rgb(0 0 0 / 30%);
+}
+
+.suite-v5-checkout-header {
+  position: relative;
+  padding: var(--checkout-padding) max(3.125rem, var(--checkout-padding)) 0.75rem;
+  text-align: center;
+}
+
+.suite-v5-checkout-header [data-slot="dialog-close"] {
+  position: absolute;
+  inset-block-start: 0.375rem;
+  inset-inline-end: 0.375rem;
+  width: 2.75rem;
+  height: 2.75rem;
+  font-size: 1.375rem;
+}
+
+.suite-v5-checkout-body {
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  padding: clamp(1rem, 4vw, 1.5rem);
-  box-shadow: 0 1.5rem 5rem rgb(0 0 0 / 30%);
+  scrollbar-gutter: stable both-edges;
+  padding: 0.375rem var(--checkout-padding) var(--checkout-padding);
+}
+
+.suite-v5-checkout-body .wallet-list,
+.suite-v5-checkout-body .modal-sub,
+.suite-v5-checkout-body .walletconnect-entry,
+.suite-v5-checkout-body .walletconnect-panel {
+  padding-inline: 0;
+}
+
+.suite-v5-checkout-body [data-slot="button"] {
+  height: auto;
+  min-height: 2.25rem;
+  white-space: normal;
+}
+
+.suite-v5-checkout-section,
+.suite-v5-key-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.suite-v5-checkout-section h3 {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.suite-v5-order-fields {
+  display: grid;
+  gap: 0.375rem;
+  margin: 0;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.suite-v5-order-fields > div {
+  display: grid;
+  grid-template-columns: 5.75rem minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.suite-v5-order-fields dt, .suite-v5-help {
+  color: var(--muted-foreground);
+}
+
+.suite-v5-order-fields dd, .suite-v5-help {
+  margin: 0;
+}
+
+.suite-v5-help {
+  font-size: 0.8125rem;
+}
+
+.suite-v5-download-table [data-slot="table-cell"]:first-child {
+  min-width: 8rem;
+  max-width: 14rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.suite-v5-download-table [data-slot="table-cell"]:last-child {
+  min-width: 9rem;
+  max-width: 12rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .suite-v5-purchase-action [data-slot="button"].bg-primary,
@@ -167,6 +261,7 @@
 
 .suite-v5-wallet-summary {
   display: flex;
+  justify-content: flex-start;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;

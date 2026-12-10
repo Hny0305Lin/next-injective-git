@@ -223,13 +223,14 @@ export async function openResource(profile, wallet, identity, resource, { public
     throw readFailure(cause.code ?? 'PAYLOAD_INTEGRITY_FAILED', 'payload-verification',
       'Decrypted Release payload failed its integrity check', cause, requestId);
   }
+  let files;
   if (manifest.kind === 'source-tar') {
     try {
-      await verifyReleaseArchive(payload, access.releaseBinding);
+      files = await verifyReleaseArchive(payload, access.releaseBinding, { includeSizes: true });
     } catch (cause) {
       throw readFailure(cause.code ?? 'RELEASE_ARCHIVE_INVALID', 'archive-verification',
         'Decrypted Release archive failed its signed file-list check', cause, requestId);
     }
   }
-  return { manifest, payload };
+  return { manifest, payload, files };
 }

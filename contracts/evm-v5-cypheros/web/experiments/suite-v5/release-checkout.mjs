@@ -9,7 +9,10 @@ export const readingKeyMarker = (profile, release) =>
   ['igit-v5-release-key', profile.directory, release.resource].join(':');
 
 export async function importReadingKey(file) {
-  const candidate = await loadIdentity(file);
+  return validateReadingKey(await loadIdentity(file));
+}
+
+export async function validateReadingKey(candidate) {
   const [publicKey, privateKey] = await Promise.all([
     crypto.subtle.importKey('spki', decode(candidate.publicKey), keyAlgorithm, true, ['encrypt']),
     crypto.subtle.importKey('pkcs8', decode(candidate.privateKey), keyAlgorithm, true, ['decrypt']),
@@ -53,7 +56,7 @@ export function createReleaseCheckout({
     check();
     const current = validateOrder(created);
     if (current.buyer !== wallet.address.toLowerCase()) throw new Error('订单的买家钱包不匹配');
-    showOrder(current);
+    await showOrder(current);
     return current;
   }
 
@@ -89,30 +92,30 @@ export function createReleaseCheckout({
     } catch (error) {
       check();
       if (['SETTLE-SERVICE-PAYMENT_AMOUNT_MISMATCH', 'SETTLE-SERVICE-PAYMENT_EVENT_MISMATCH'].includes(error.code)) {
-        showOrder({ ...current, status: 'rejected', transaction, paymentCode: error.code });
+        await showOrder({ ...current, status: 'rejected', transaction, paymentCode: error.code });
       }
       if (error.code === 'SETTLE-SERVICE-PAYMENT_REVERTED') {
-        showOrder({ ...current, status: 'reverted', transaction, paymentCode: error.code });
+        await showOrder({ ...current, status: 'reverted', transaction, paymentCode: error.code });
       }
       throw error;
     }
     if (!grant.grantId || grant.receipt?.transaction !== transaction) {
       throw new ReleaseIssue('PAYMENT-GRANT-MISMATCH', '未收到与原交易匹配的下载授权。请继续核验原付款。');
     }
-    showOrder({ ...current, ...grant, status: 'settled', transaction });
+    await showOrder({ ...current, ...grant, status: 'settled', transaction });
     setStatus('付款已核验，可以签名解密 Release。');
   }
 
   async function readRelease(wallet, check, automatic = false) {
     setStatus('请在钱包中确认读取 Release。');
-    const { manifest, payload } = await releaseStep('RELEASE-READ', () => openResource(profile, {
+    const { manifest, payload, files } = await releaseStep('RELEASE-READ', () => openResource(profile, {
       ...wallet,
       signMessage: (request) => releaseStep('READ-SIGN', () => wallet.signMessage(request)),
     }, identity, release.resource, { publication: release, requestId: activeRequestId }));
     await wallet.verifyAccount();
     check();
     if (manifest.kind !== 'source-tar') throw new Error('Release 内容类型无效');
-    onDownload(payload, manifest.plaintext.sha256, automatic);
+    onDownload(payload, manifest.plaintext.sha256, automatic, files);
   }
 
   async function checkout(wallet, check) {
@@ -160,8 +163,9 @@ export function createReleaseCheckout({
         if (!entry.transaction) throw new ReleaseIssue('CHAIN-CONFIRM-PENDING', '交易仍在确认中。稍后点击「继续结账」查询原交易。');
         delete entry.payload;
         localStorage.setItem(key, JSON.stringify(entry));
+        check();
         if (key === journalKey && !entry.recorded) {
-          showOrder({ ...current, transaction: entry.transaction, status: 'submitted' });
+          await showOrder({ ...current, transaction: entry.transaction, status: 'submitted' });
           await verifyPayment(wallet, current, entry.transaction, check, true);
           entry.recorded = true;
           localStorage.setItem(key, JSON.stringify(entry));
@@ -324,10 +328,12 @@ export function createReleaseCheckout({
     await wallet.verifyAccount();
     check();
     if (orderId !== id || !grantId) throw new Error('授权服务返回的订单与换钥请求不匹配');
-    showOrder({ id, status: 'settled', grantId, receipt, buyer: wallet.address.toLowerCase() });
+    await showOrder({ id, status: 'settled', grantId, receipt, buyer: wallet.address.toLowerCase() });
   }
   return {
     checkout, findOrder, readRelease, listOrders,
+    verifyOriginalPayment: (wallet, order, transaction, check) => withPaymentLock(wallet, () =>
+      settleOrder(wallet, { ...order, buyer: wallet.address.toLowerCase(), resource: release.resource, digest: release.digest }, transaction, check)),
     settleOrder: (wallet, ...args) => withPaymentLock(wallet, () => settleOrder(wallet, ...args)),
     recoverKey: (wallet, ...args) => withPaymentLock(wallet, () => recoverKey(wallet, ...args)),
   };

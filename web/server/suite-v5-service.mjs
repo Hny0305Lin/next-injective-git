@@ -20558,9 +20558,10 @@ var Orders = class {
         WHERE orderId = ?`).run(status, code ?? null, paymentReceipt, now, orderId);
     });
   }
-  releaseOrders(buyer) {
-    return this.db.prepare(`SELECT orders.id FROM orders LEFT JOIN redemptions ON orders.id = redemptions.orderId
-      WHERE buyer = ? AND resource = ? AND digest = ? ORDER BY orders.rowid DESC`).all(buyer, this.offer.resource, this.offer.digest).map(({ id: id2 }) => ({ id: id2, ...this.releasePaymentState(id2) }));
+  releaseOrders(buyer, publicKey) {
+    return this.db.prepare(`SELECT orders.id, profile_order_keys.publicKey FROM orders
+      JOIN profile_order_keys ON orders.id = profile_order_keys.orderId
+      WHERE buyer = ? AND resource = ? AND digest = ? ORDER BY orders.rowid DESC`).all(buyer, this.offer.resource, this.offer.digest).map(({ id: id2, publicKey: orderKey }) => ({ id: id2, ...this.releasePaymentState(id2), keyMatches: orderKey === publicKey }));
   }
   async recoverReleaseKey(order2, newKey, proof, fulfillment) {
     const grant = this.settledReleaseGrant(order2.id);
@@ -21984,7 +21985,7 @@ async function start(directory, config, {
       }
       if (releaseOrders || recovery) {
         if (resource !== offer.resource) return deny();
-        if (releaseOrders) return send(res, { orders: orders.releaseOrders(wallet) });
+        if (releaseOrders) return send(res, { orders: orders.releaseOrders(wallet, publicKey) });
         const settledOrder = orders.settlementOrder(recoveryID, wallet);
         if (!settledOrder) return deny();
         const proof = {

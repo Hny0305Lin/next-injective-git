@@ -23,11 +23,21 @@ export interface ReleaseOrder {
   paymentReceipt?: { block?: string; finalizedBlock?: string; finalized?: boolean };
   receipt?: { transaction: string; block: string };
   grantId?: string;
+  keyMatches?: boolean;
 }
 
 export interface CheckoutOrder extends ReleaseOrder {
   buyer: string;
   recipient?: string;
+  publicKey?: string;
+  pool?: string;
+}
+
+export interface VerifiedArchiveFile {
+  path: string;
+  size: number;
+  sha256: string;
+  gitBlobOid: string;
 }
 
 export interface ReleaseSigner {
@@ -51,6 +61,7 @@ type CheckSession = () => void;
 
 export function readingKeyMarker(profile: CheckoutProfile, release: VerifiedRelease): string;
 export function importReadingKey(file: File): Promise<ReadingKey>;
+export function validateReadingKey(key: ReadingKey): Promise<ReadingKey>;
 export function encryptionIdentity(): Promise<ReadingKey>;
 export function downloadJSON(value: object, name: string): void;
 export function createReleaseCheckout(options: {
@@ -59,8 +70,8 @@ export function createReleaseCheckout(options: {
   identity: ReadingKey;
   requestId: string;
   setStatus(message: string): void;
-  showOrder(order: CheckoutOrder): void;
-  onDownload(payload: Uint8Array<ArrayBuffer>, digest: string, automatic: boolean): void;
+  showOrder(order: CheckoutOrder): void | Promise<void>;
+  onDownload(payload: Uint8Array<ArrayBuffer>, digest: string, automatic: boolean, files: VerifiedArchiveFile[]): void;
   confirmPayment(message: string): boolean | Promise<boolean>;
   proofBase?: URL;
 }): {
@@ -69,5 +80,6 @@ export function createReleaseCheckout(options: {
   settleOrder(wallet: ReleaseSigner, order: CheckoutOrder, transaction: string, check: CheckSession): Promise<void>;
   readRelease(wallet: ReleaseSigner, check: CheckSession, automatic?: boolean): Promise<void>;
   listOrders(wallet: ReleaseSigner, check: CheckSession): Promise<ReleaseOrder[]>;
+  verifyOriginalPayment(wallet: ReleaseSigner, order: ReleaseOrder, transaction: string, check: CheckSession): Promise<void>;
   recoverKey(wallet: ReleaseSigner, order: ReleaseOrder, transaction: string, check: CheckSession): Promise<void>;
 };

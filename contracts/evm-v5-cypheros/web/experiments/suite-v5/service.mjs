@@ -418,7 +418,7 @@ export async function start(directory, config, { web = true, demoWallets = false
       }
       if (releaseOrders || recovery) {
         if (resource !== offer.resource) return deny();
-        if (releaseOrders) return send(res, { orders: orders.releaseOrders(wallet) });
+        if (releaseOrders) return send(res, { orders: orders.releaseOrders(wallet, publicKey) });
         const settledOrder = orders.settlementOrder(recoveryID, wallet);
         if (!settledOrder) return deny();
         const proof = { nonce: challenge.nonce, expires: challenge.expires, signature: input.signature,

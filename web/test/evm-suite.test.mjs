@@ -1044,9 +1044,9 @@ test("WalletConnect uses a custom URI surface and preserves the EIP-1193 session
   assert.doesNotMatch(source, /optionalChains/);
   assert.match(source, /display_uri/);
   assert.match(source, /provider\.session/);
-  assert.match(source, /pairingPromise/);
   assert.match(source, /cleanupPendingPairings/);
-  assert.doesNotMatch(source, /localStorage/);
+  assert.match(source, /customStoragePrefix: prefix/);
+  assert.doesNotMatch(source, /setItem\([^\n]*\buri\b/);
 });
 
 test("WalletConnect chain incompatibility remains actionable and does not expose raw logger objects", async () => {

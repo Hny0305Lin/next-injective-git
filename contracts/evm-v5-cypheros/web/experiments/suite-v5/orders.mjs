@@ -258,11 +258,12 @@ export class Orders {
     });
   }
 
-  releaseOrders(buyer) {
-    return this.db.prepare(`SELECT orders.id FROM orders LEFT JOIN redemptions ON orders.id = redemptions.orderId
+  releaseOrders(buyer, publicKey) {
+    return this.db.prepare(`SELECT orders.id, profile_order_keys.publicKey FROM orders
+      JOIN profile_order_keys ON orders.id = profile_order_keys.orderId
       WHERE buyer = ? AND resource = ? AND digest = ? ORDER BY orders.rowid DESC`)
       .all(buyer, this.offer.resource, this.offer.digest)
-      .map(({ id }) => ({ id, ...this.releasePaymentState(id) }));
+      .map(({ id, publicKey: orderKey }) => ({ id, ...this.releasePaymentState(id), keyMatches: orderKey === publicKey }));
   }
 
   async recoverReleaseKey(order, newKey, proof, fulfillment) {

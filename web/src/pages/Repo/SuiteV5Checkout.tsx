@@ -1,43 +1,107 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { ChevronDown, CloudDownload, KeyRound, LoaderCircle, WalletCards } from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { ChevronDown, CloudDownload, KeyRound, WalletCards } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
+import { Separator } from "@/components/ui/separator";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { WalletOptions } from "@/components/WalletModal";
 import { listenWalletEvent, useWallet } from "@/lib/WalletContext";
 import { loadConfig } from "@/lib/profile";
-import { ensureWalletChain, type Eip1193 } from "@/lib/transport";
+import { loadCheckoutRecord, saveCheckoutKey, saveCheckoutOrder } from "@/lib/suite-v5-checkout-storage";
+import { ensureWalletChain } from "@/lib/transport";
 import { truncateAddress } from "@/lib/utils";
 import {
-  createReleaseCheckout, downloadJSON, encryptionIdentity, importReadingKey, readingKeyMarker,
-  type CheckoutOrder, type CheckoutProfile, type ReadingKey, type ReleaseOrder, type ReleaseSigner,
+  createReleaseCheckout, downloadJSON, encryptionIdentity, importReadingKey, readingKeyMarker, validateReadingKey,
+  type CheckoutOrder, type CheckoutProfile, type ReadingKey, type ReleaseOrder, type ReleaseSigner, type VerifiedArchiveFile,
 } from "../../../../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-checkout.mjs";
 import { ReleaseIssue, releaseStep } from "../../../../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-errors.mjs";
 import { connectedReleaseSigner } from "../../../../contracts/evm-v5-cypheros/web/experiments/suite-v5/wallet-browser.mjs";
 
-type Release = Parameters<typeof createReleaseCheckout>[0]["release"] & { title: string };
+type Release = Parameters<typeof createReleaseCheckout>[0]["release"];
 type Checkout = ReturnType<typeof createReleaseCheckout>;
-type Action = (flow: Checkout, wallet: ReleaseSigner, check: () => void) => Promise<void>;
+type Check = () => void;
+type Action = (flow: Checkout, wallet: ReleaseSigner, check: Check) => Promise<void>;
 type CheckoutIssue = { message: string; code: string; id: string };
+type VerifiedDownload = { url: string; digest: string; size: number; files: VerifiedArchiveFile[] };
+
+const keyFilename = "igit-v5-reading-key.json";
 const transactionHash = /^0x[0-9a-fA-F]{64}$/;
 const orderStatus = {
   pending: "待付款或待验款", submitted: "已登记，等待链上确认", confirmed: "已最终确认，待恢复授权",
   reverted: "原交易已回滚", rejected: "原交易与订单不匹配", settled: "付款已核验",
 };
+const storageMessage = "浏览器存储不可用。请下载密钥备份，或在订单详情中用原钱包签名恢复。";
 let activeOperation: object | null = null;
+
+function legacyKeySaved(marker: string) {
+  try {
+    return localStorage.getItem(marker) === "saved";
+  } catch {
+    return false;
+  }
+}
+
+function DownloadArea({ download, filename }: { download: VerifiedDownload; filename: string }) {
+  return (
+    <section aria-label="已验证的 Release 下载" className="suite-v5-checkout-section">
+      <a className="inline-flex w-fit items-center gap-2 rounded-lg border border-border px-3 py-2 font-medium hover:bg-muted"
+        href={download.url} download={filename}>
+        <CloudDownload size={16} /> 下载 .tar
+      </a>
+      <dl className="suite-v5-order-fields">
+        <div><dt>归档文件名</dt><dd>{filename}</dd></div>
+        <div><dt>归档大小</dt><dd>{download.size.toLocaleString()} 字节</dd></div>
+        <div><dt>SHA-256</dt><dd><code>{download.digest}</code></dd></div>
+      </dl>
+      {download.files.length > 0 && (
+        <>
+          <h3>包内文件 · {download.files.length} 个</h3>
+          <Table aria-label="已验证的包内文件" className="suite-v5-download-table">
+            <TableHeader>
+              <TableRow>
+                <TableHead>文件名或相对路径</TableHead>
+                <TableHead>格式</TableHead>
+                <TableHead>大小</TableHead>
+                <TableHead>SHA-256</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {download.files.map((file) => (
+                <TableRow key={file.path}>
+                  <TableCell>{file.path}</TableCell>
+                  <TableCell>{/[^.]\.([^.]+)$/.exec(file.path.split("/").at(-1) ?? "")?.[1]?.toUpperCase() ?? "无扩展名"}</TableCell>
+                  <TableCell>{file.size.toLocaleString()} 字节</TableCell>
+                  <TableCell><code>{file.sha256}</code></TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </>
+      )}
+    </section>
+  );
+}
 
 export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile; release: Release }) {
   const { connected, provider, connecting, cancelWalletConnect } = useWallet();
+  const account = connected?.ethAddress.toLowerCase();
+  const chain = connected?.chainId;
+  const scope = account && chain === profile.chainId
+    ? JSON.stringify([account, chain, profile.directory.toLowerCase(), release.resource, release.digest]) : "";
   const [open, setOpen] = useState(false);
   const [chooseWallet, setChooseWallet] = useState(false);
   const [identity, setIdentity] = useState<ReadingKey | null>(null);
-  const keyMarker = readingKeyMarker(profile, release);
-  const [hasKey, setHasKey] = useState(() => localStorage.getItem(keyMarker) === "saved");
+  const [candidate, setCandidate] = useState<ReadingKey | null>(null);
+  const [savedKey, setSavedKey] = useState("");
+  const [loadedScope, setLoadedScope] = useState("");
+  const [storageIssue, setStorageIssue] = useState("");
   const [recovery, setRecovery] = useState(false);
+  const [needsLookup, setNeedsLookup] = useState(false);
   const [order, setOrder] = useState<CheckoutOrder | null>(null);
   const [orders, setOrders] = useState<ReleaseOrder[]>([]);
   const [selected, setSelected] = useState<ReleaseOrder | null>(null);
@@ -46,16 +110,21 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
   const [status, setStatus] = useState("");
   const [issue, setIssue] = useState<CheckoutIssue | null>(null);
   const [confirmation, setConfirmation] = useState("");
-  const [download, setDownload] = useState<{ url: string; digest: string } | null>(null);
+  const [download, setDownload] = useState<VerifiedDownload | null>(null);
   const confirm = useRef<((accepted: boolean) => void) | null>(null);
   const downloadUrl = useRef("");
-  const generation = useRef(0);
+  const contextGeneration = useRef(0);
+  const interaction = useRef(0);
   const liveRequest = useRef("");
-  const account = connected?.ethAddress;
-  const chain = connected?.chainId;
-  const session = useRef({ provider, account, chain });
+  const closeButton = useRef<HTMLButtonElement>(null);
   const keyId = useId();
   const transactionId = useId();
+  const restoring = Boolean(scope && scope !== loadedScope);
+  const paid = Boolean(scope && !restoring && identity && order?.publicKey === identity.publicKey && order.grantId);
+  const key = candidate ?? identity;
+  const awaitingKey = Boolean(order && order.publicKey !== identity?.publicKey);
+  const knownTransaction = order?.transaction ?? order?.receipt?.transaction;
+  const waiting = Boolean(!order?.grantId && knownTransaction && order?.status !== "reverted" && order?.status !== "rejected");
 
   function clearDownload() {
     if (downloadUrl.current) URL.revokeObjectURL(downloadUrl.current);
@@ -64,67 +133,101 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
   }
 
   useLayoutEffect(() => {
-    const previous = session.current;
-    session.current = { provider, account, chain };
-    if (previous.provider === provider && previous.account === account && previous.chain === chain) return;
-    generation.current++;
+    const generation = ++contextGeneration.current;
     confirm.current?.(false);
+    setIdentity(null);
+    setCandidate(null);
+    setLoadedScope("");
+    setSavedKey("");
     setOrder(null);
     setOrders([]);
     setSelected(null);
     setTransaction("");
+    setIssue(null);
+    setStatus("");
+    setStorageIssue("");
+    setNeedsLookup(false);
+    setRecovery(false);
     clearDownload();
-  }, [account, chain, provider]);
-
-  useEffect(() => () => {
-    generation.current++;
-    confirm.current?.(false);
-    if (downloadUrl.current) URL.revokeObjectURL(downloadUrl.current);
-  }, []);
+    if (scope) {
+      const legacy = legacyKeySaved(readingKeyMarker(profile, release));
+      void loadCheckoutRecord(scope).then(async (record) => {
+        const validated = record.identity && await validateReadingKey(record.identity).catch(() => null);
+        if (contextGeneration.current !== generation) return;
+        setIdentity(validated || null);
+        setSavedKey(validated?.publicKey ?? "");
+        setOrder(record.order && record.order.buyer === account ? record.order : null);
+        if (record.identity && !validated) setStorageIssue("保存的密钥无法校验。请导入备份或签名恢复原订单。");
+        if (!validated && (legacy || record.order)) {
+          setNeedsLookup(true);
+          setRecovery(true);
+        } else if (validated && !record.order) {
+          setNeedsLookup(true);
+        }
+      }).catch(() => {
+        if (contextGeneration.current !== generation) return;
+        setStorageIssue(storageMessage);
+        setNeedsLookup(legacy);
+        setRecovery(true);
+      }).finally(() => {
+        if (contextGeneration.current === generation) setLoadedScope(scope);
+      });
+    }
+    return () => {
+      contextGeneration.current++;
+      confirm.current?.(false);
+      if (downloadUrl.current) URL.revokeObjectURL(downloadUrl.current);
+      downloadUrl.current = "";
+    };
+    // scope includes chain, directory and the signed Release identifiers.
+  }, [account, chain, provider, scope, profile.directory, release.resource, release.digest]);
 
   function changeOpen(next: boolean) {
     if (!next) {
-      if (confirm.current) {
-        confirm.current(false);
-      } else if (liveRequest.current) {
-        return;
-      }
+      interaction.current++;
+      confirm.current?.(false);
       if (chooseWallet) cancelWalletConnect();
       setChooseWallet(false);
+      setStatus("");
     }
     setOpen(next);
   }
 
-  async function run(action: (requestId: string) => Promise<void>) {
-    if (liveRequest.current) return;
+  async function run(action: (requestId: string, check: Check) => Promise<void>) {
+    if (liveRequest.current || restoring) return;
     const id = crypto.randomUUID();
     if (activeOperation) {
       setIssue({ id, code: "CHECKOUT-BUSY", message: "此页面正在处理另一项付款操作。请等待原操作完成。" });
       return;
     }
     const token = {};
+    const generation = contextGeneration.current;
+    const opened = interaction.current;
+    const isCurrent = () => generation === contextGeneration.current && opened === interaction.current;
+    const check = () => {
+      if (!isCurrent()) throw new ReleaseIssue("CHECKOUT-INTERRUPTED", "请重新打开付款窗口继续原订单。");
+    };
     activeOperation = token;
     liveRequest.current = id;
     setBusy(true);
     setStatus("");
     setIssue(null);
     const timer = window.setTimeout(() => {
-      if (liveRequest.current === id) setIssue({ id, code: "CHECKOUT-WAITING",
-        message: "请求耗时较长。请检查钱包是否有待确认请求。若已提交交易，请保留原订单并等待结果。" });
+      if (isCurrent()) setIssue({ id, code: "CHECKOUT-WAITING",
+        message: "请求耗时较长。请检查钱包是否有待确认请求，或稍后查询原交易。" });
     }, 75_000);
     try {
-      await action(id);
-      setIssue(null);
+      await action(id, check);
+      if (isCurrent()) setIssue(null);
     } catch (error) {
+      if (!isCurrent()) return;
       const failure = error instanceof ReleaseIssue ? error : null;
-      if (failure && /READING_KEY_MISMATCH|PAYMENT_(AMOUNT_MISMATCH|EVENT_MISMATCH|TRANSACTION_CONFLICT)/.test(failure.code)) {
+      if (failure && /READ|PAYMENT_(AMOUNT_MISMATCH|EVENT_MISMATCH|TRANSACTION_CONFLICT)/.test(failure.code)) {
         setRecovery(true);
+        if (failure.code.includes("READING_KEY_MISMATCH")) setNeedsLookup(true);
       }
-      setIssue({
-        id: failure?.requestId ?? id,
-        code: failure?.code ?? "CHECKOUT-ERROR",
-        message: failure?.message ?? "操作未完成。请用原钱包和读取密钥继续原订单。",
-      });
+      setIssue({ id: failure?.requestId ?? id, code: failure?.code ?? "CHECKOUT-ERROR",
+        message: failure?.message ?? "操作未完成。请用原钱包和读取密钥继续原订单。" });
     } finally {
       window.clearTimeout(timer);
       if (activeOperation === token) activeOperation = null;
@@ -133,63 +236,90 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
     }
   }
 
-  function saveKeyMarker() {
-    localStorage.setItem(keyMarker, "saved");
-    setHasKey(true);
-  }
-
-  function generateKey() {
-    return run(async () => {
-      setStatus("正在生成读取密钥…");
-      const key = await encryptionIdentity();
-      saveKeyMarker();
-      downloadJSON(key, "igit-v5-reading-key.json");
-      setStatus("读取密钥已下载。请保存并载入该文件后继续。");
-    });
-  }
-
-  function loadKey(file: File) {
-    return run(async () => {
-      setStatus("正在校验读取密钥…");
-      const key = await importReadingKey(file).catch(() => {
-        throw new ReleaseIssue("KEY-INVALID", "读取密钥文件无效。请选择原订单的 JSON 密钥文件。");
-      });
-      saveKeyMarker();
-      clearDownload();
-      setOrder(null);
+  function prepareKey(file?: File) {
+    if (!scope) return;
+    return run(async (_, check) => {
+      const prepared = file ? await importReadingKey(file).catch(() => {
+        throw new ReleaseIssue("KEY-INVALID", "读取密钥文件无效。请导入原订单的 JSON 备份，或签名查询原订单。");
+      }) : await encryptionIdentity();
+      check();
+      const replacing = Boolean((identity && (order || savedKey) && identity.publicKey !== prepared.publicKey) ||
+        (order && order.publicKey !== prepared.publicKey));
+      if (replacing) {
+        setCandidate(prepared);
+        setRecovery(true);
+      } else {
+        clearDownload();
+        setIdentity(prepared);
+        setCandidate(null);
+        if (file && !order) setNeedsLookup(true);
+      }
       setOrders([]);
       setSelected(null);
       setTransaction("");
-      setIdentity(key);
-      setStatus("读取密钥已载入。");
+      setStatus(replacing ? "已载入候选密钥。确认原订单后即可使用。" : "读取密钥已载入。");
     });
   }
 
-  function runWithWallet(action: Action) {
-    if (!identity || !provider || !account) return;
-    return run(async (id) => {
-      const expectedGeneration = generation.current;
-      let changed = false;
+  function saveKey() {
+    if (!scope || !identity) return;
+    return run(async (_, check) => {
+      try {
+        await saveCheckoutKey(scope, identity);
+      } catch {
+        throw new ReleaseIssue("KEY-SAVE", storageMessage);
+      }
+      check();
+      setSavedKey(identity.publicKey);
+      setStorageIssue("");
+    });
+  }
+
+  async function rememberOrder(value: CheckoutOrder, usedKey: ReadingKey, replace: boolean, check: Check) {
+    const scopedOrder = { ...value, publicKey: usedKey.publicKey };
+    try {
+      const record = await saveCheckoutOrder(scope, scopedOrder, replace ? usedKey : undefined);
+      check();
+      setSavedKey(record.identity?.publicKey ?? "");
+    } catch {
+      check();
+      setStorageIssue(storageMessage);
+    }
+    check();
+    if (replace) {
+      clearDownload();
+      setIdentity(usedKey);
+      setCandidate(null);
+    }
+    setOrder(scopedOrder);
+    setNeedsLookup(false);
+  }
+
+  function runWithWallet(identityForAction: ReadingKey | null, action: Action | "lookup", { replace = false } = {}) {
+    if (!scope || !provider || !account || (action !== "lookup" && !identityForAction)) return;
+    return run(async (id, checkInteraction) => {
+      let walletChanged = false;
       const onChange = () => {
-        changed = true;
+        walletChanged = true;
         confirm.current?.(false);
-        setIssue({ id, code: "WALLET-SESSION-CHANGED", message: "钱包账户或网络已变化。请处理钱包中的请求，然后切回原钱包与链 1439。" });
       };
       const check = () => {
-        if (changed || generation.current !== expectedGeneration) {
-          throw new ReleaseIssue("WALLET-SESSION-CHANGED", "钱包账户或网络已变化。请切回原钱包与链 1439，恢复原订单。");
-        }
+        checkInteraction();
+        if (walletChanged) throw new ReleaseIssue("WALLET-SESSION-CHANGED", "请切回原订单的钱包和网络。");
       };
       const unsubscribe = ["accountsChanged", "chainChanged", "disconnect"]
         .map((event) => listenWalletEvent(provider, event, onChange));
       try {
-        if (chain !== profile.chainId) throw new ReleaseIssue("WALLET-WRONG-CHAIN", "请切换到 Injective EVM 测试网（链 1439）再继续。");
         const wallet = await releaseStep("WALLET-CONNECT", () => connectedReleaseSigner(profile, provider, account, check));
+        const usedKey = identityForAction ?? await encryptionIdentity();
+        check();
         const flow = createReleaseCheckout({
-          profile, release, identity, requestId: id,
-          setStatus, showOrder: setOrder,
+          profile, release, identity: usedKey, requestId: id,
+          setStatus: (message) => { check(); setStatus(message); },
+          showOrder: (value) => rememberOrder(value, usedKey, replace && Boolean(value.grantId), check),
           proofBase: new URL("/suite-v5-release/proof/", location.origin),
           confirmPayment: (message) => new Promise<boolean>((resolve) => {
+            check();
             confirm.current = (accepted) => {
               confirm.current = null;
               setConfirmation("");
@@ -197,12 +327,13 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
             };
             setConfirmation(message);
           }),
-          onDownload: (payload, digest, automatic) => {
+          onDownload: (payload, digest, automatic, files) => {
+            check();
             clearDownload();
             const url = URL.createObjectURL(new Blob([payload], { type: "application/x-tar" }));
             downloadUrl.current = url;
-            setDownload({ url, digest });
-            setStatus("已验证签名和文件清单，可下载 Release。");
+            setDownload({ url, digest, size: payload.byteLength, files });
+            setStatus("已验证归档和文件清单。");
             if (automatic) {
               const link = document.createElement("a");
               link.href = url;
@@ -211,186 +342,231 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
             }
           },
         });
-        await action(flow, wallet, check);
-        check();
+        if (action === "lookup") {
+          const found = await flow.listOrders(wallet, check);
+          if (!identityForAction) {
+            if (order) setCandidate(usedKey);
+            else setIdentity(usedKey);
+          }
+          setOrders(found);
+          setSelected(found[0] ?? null);
+          setTransaction("");
+          const matched = found.find(item => item.keyMatches && item.grantId) ?? found.find(item => item.keyMatches);
+          if (matched) {
+            await rememberOrder({ ...matched, buyer: account }, usedKey, usedKey !== identity, check);
+          } else if (!found.length) {
+            setNeedsLookup(false);
+          }
+          setStatus(found.length ? "请选择原订单，使用备份密钥或签名恢复读取授权。" : "当前钱包没有此 Release 的订单。");
+        } else {
+          await action(flow, wallet, check);
+        }
       } finally {
         unsubscribe.forEach((remove) => remove());
       }
     });
   }
 
-  function switchNetwork(current: Eip1193) {
-    return run(async () => {
-      setStatus("请在钱包中切换到 Injective EVM 测试网（链 1439）。");
-      await releaseStep("WALLET-NETWORK", () => ensureWalletChain(current, loadConfig()));
-      setStatus("网络已切换。可以继续原订单。");
+  function choosePaymentWallet() { setChooseWallet(true); }
+
+  function read() {
+    clearDownload();
+    void runWithWallet(identity, (flow, wallet, check) => flow.readRelease(wallet, check));
+  }
+
+  function payOrResume() {
+    if (!identity || needRecovery) return;
+    void runWithWallet(identity, async (flow, wallet, check) => {
+      if (waiting && order && knownTransaction) {
+        await flow.verifyOriginalPayment(wallet, order, knownTransaction, check);
+        await flow.readRelease(wallet, check, true);
+      } else {
+        await flow.checkout(wallet, check);
+      }
     });
   }
 
-  const connectedToTestnet = provider && chain === profile.chainId;
-  const knownTransaction = order?.transaction ?? order?.receipt?.transaction;
-  const waiting = !order?.grantId && Boolean(knownTransaction) && order?.status !== "reverted" && order?.status !== "rejected";
-  const showKeyInput = !identity && hasKey;
-  const walletLabel = connected ? connected.label + " · " + truncateAddress(connected.ethAddress) : "尚未连接钱包";
-  const recovered = selected?.status === "settled";
-  const originalHash = selected?.transaction && selected.status !== "reverted" ? selected.transaction : "";
+  const selectedHash = selected?.transaction ?? selected?.receipt?.transaction;
+  const originalHash = selected?.status !== "reverted" ? selectedHash : "";
   const manualHash = (originalHash || transaction).trim().toLowerCase();
+  const needRecovery = !paid && (awaitingKey || needsLookup || (!order && orders.length > 0));
+  const orderSummary = order || selected;
+  const walletLabel = connected ? connected.label + " · " + truncateAddress(connected.ethAddress) : "尚未连接钱包";
 
   return (
-    <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogTrigger render={<Button size="lg" />}>购买并解锁</DialogTrigger>
-      <DialogContent className="suite-v5-checkout-popup sm:max-w-lg" showCloseButton={!busy || Boolean(confirmation)}>
-        <DialogHeader className="pr-8">
-          <DialogTitle className="text-lg leading-snug">{chooseWallet ? "选择付款钱包" : release.title}</DialogTitle>
-          <DialogDescription>固定 Release · 0.1 WINJ · Injective EVM 测试网（链 1439）</DialogDescription>
+    <Dialog open={open} disablePointerDismissal onOpenChange={(next, details) => {
+      if (next || details.reason === "close-press") changeOpen(next);
+      else details.cancel();
+    }}>
+      <DialogTrigger render={<Button size="lg" disabled={restoring} />}>{paid ? "重新读取" : "购买并解锁"}</DialogTrigger>
+      <DialogContent className="suite-v5-checkout-popup sm:max-w-xl" showCloseButton={false} initialFocus={closeButton}>
+        <DialogHeader className="suite-v5-checkout-header">
+          <DialogTitle className="text-lg leading-snug">{chooseWallet ? "选择付款钱包" : "Injective CypherOS Payment System"}</DialogTitle>
+          <DialogDescription>固定 Release · 0.1 WINJ</DialogDescription>
+          <DialogClose render={<Button ref={closeButton} variant="ghost" size="icon-sm" aria-label="关闭付款弹窗" />}>×</DialogClose>
         </DialogHeader>
-        {chooseWallet ? (
-          <>
-            <WalletOptions onConnected={() => setChooseWallet(false)} />
-            <Button variant="ghost" onClick={() => { cancelWalletConnect(); setChooseWallet(false); }}>返回付款</Button>
-          </>
-        ) : (
-          <>
-            <div className="suite-v5-wallet-summary">
-              <WalletCards size={18} aria-hidden />
-              <span>{walletLabel}</span>
-              {connected && <span className="text-muted-foreground">{chain === profile.chainId ? "链 1439" : "网络不匹配"}</span>}
-            </div>
-
-            {issue && (
-              <Alert variant="destructive">
-                <AlertTitle>{issue.message}</AlertTitle>
-                <AlertDescription className="break-all">{issue.code} · Request ID {issue.id}</AlertDescription>
-              </Alert>
-            )}
-            {status && <p className="m-0 text-sm" role="status">{status}</p>}
-            {busy && !confirmation && <Progress value={null} aria-label="付款流程进行中" className="suite-v5-progress" />}
-
-            {confirmation && (
-              <Alert role="status">
-                <AlertTitle>确认本次付款</AlertTitle>
-                <AlertDescription className="whitespace-pre-line">{confirmation}</AlertDescription>
-                  {order?.recipient && (
-                    <AlertDescription className="break-all">
-                      CypherOS 私密收款地址 <code>{order.recipient}</code>
-                    </AlertDescription>
-                  )}
-              </Alert>
-            )}
-
-            {showKeyInput && (
-              <div className="grid gap-2">
-                <Label htmlFor={keyId}>载入设备上的读取密钥</Label>
-                <Input id={keyId} type="file" accept=".json,application/json" className="h-10" disabled={busy}
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    event.target.value = "";
-                    if (file) void loadKey(file);
-                  }} />
-                <span className="text-xs text-muted-foreground">密钥用于在此设备验证和解密文件。</span>
-              </div>
-            )}
-
-            {download && <div className="grid gap-1">
-              <a className="inline-flex items-center gap-2" href={download.url} download={release.filename}>
-                <CloudDownload size={16} /> 再次下载已验证的 Release
-              </a>
-              <code className="break-all text-xs text-muted-foreground">SHA-256 {download.digest}</code>
-            </div>}
-
-            <div className="grid gap-2">
-              {confirmation ? (
-                <>
-                  <Button size="lg" onClick={() => confirm.current?.(true)}>确认支付 0.1 WINJ</Button>
-                  <Button variant="ghost" onClick={() => confirm.current?.(false)}>取消本次付款</Button>
-                </>
-              ) : !provider || !account ? (
-                <Button size="lg" disabled={busy || connecting} onClick={() => setChooseWallet(true)}>连接钱包</Button>
-              ) : !connectedToTestnet ? (
-                <Button size="lg" disabled={busy || connecting} onClick={() => void switchNetwork(provider)}>切换到链 1439</Button>
-              ) : !identity ? (
-                !hasKey && <Button size="lg" disabled={busy} onClick={() => void generateKey()}><KeyRound /> 生成并下载读取密钥</Button>
-              ) : !download && (
-                <Button size="lg" disabled={busy || order?.status === "rejected"} onClick={() =>
-                  void runWithWallet((flow, wallet, check) => flow.checkout(wallet, check))}>
-                  {busy && <LoaderCircle className="motion-safe:animate-spin" />}
-                  {busy ? "正在处理…" : order?.grantId ? "读取并下载" : waiting ? "查询原交易" :
-                    order ? "继续原订单" : "继续结账 · 0.1 WINJ"}
+        <div className="suite-v5-checkout-body">
+          {chooseWallet ? (
+            <>
+              <WalletOptions onConnected={() => setChooseWallet(false)} />
+              <Button variant="ghost" onClick={() => { cancelWalletConnect(); setChooseWallet(false); }}>返回付款</Button>
+            </>
+          ) : (
+            <>
+              {connected ? (
+                <div className="suite-v5-wallet-summary">
+                  <WalletCards size={18} aria-hidden /><span>{walletLabel}</span>
+                  {chain !== profile.chainId && <span className="text-muted-foreground">网络不匹配</span>}
+                </div>
+              ) : (
+                <Button variant="outline" className="suite-v5-wallet-summary" onClick={choosePaymentWallet} disabled={busy || connecting}>
+                  <WalletCards size={18} aria-hidden />{walletLabel}
                 </Button>
               )}
-            </div>
 
-            {!busy && (
+              {issue && (
+                <Alert variant="destructive">
+                  <AlertTitle>{issue.message}</AlertTitle>
+                  <AlertDescription className="wrap-anywhere">{issue.code} · Request ID {issue.id}</AlertDescription>
+                </Alert>
+              )}
+              {storageIssue && <p className="suite-v5-help" role="status">{storageIssue}</p>}
+              {status && <p className="m-0 text-sm" role="status">{status}</p>}
+              {(busy || restoring) && !confirmation && <Progress value={null} aria-label="付款流程进行中" className="suite-v5-progress" />}
+              {download && <DownloadArea download={download} filename={release.filename} />}
+
+              {confirmation ? (
+                <div className="grid gap-2">
+                  <Alert role="status">
+                    <AlertTitle>确认本次付款</AlertTitle>
+                    <AlertDescription className="whitespace-pre-line">{confirmation}</AlertDescription>
+                    {order?.recipient && <AlertDescription className="wrap-anywhere">CypherOS 私密收款地址 <code>{order.recipient}</code></AlertDescription>}
+                  </Alert>
+                  <Button size="lg" onClick={() => confirm.current?.(true)}>确认支付 0.1 WINJ</Button>
+                  <Button variant="ghost" onClick={() => confirm.current?.(false)}>取消本次付款</Button>
+                </div>
+              ) : !provider || !account ? (
+                <Button size="lg" disabled={busy || connecting} onClick={choosePaymentWallet}>连接钱包</Button>
+              ) : !scope ? (
+                <Button size="lg" disabled={busy || connecting} onClick={() => void run(async (_, check) => {
+                  await releaseStep("WALLET-NETWORK", () => ensureWalletChain(provider, loadConfig()));
+                  check();
+                })}>切换到链 1439</Button>
+              ) : !restoring && (
+                <>
+                  {!identity && !needRecovery && <Button size="lg" disabled={busy} onClick={() => void prepareKey()}><KeyRound /> 生成读取密钥</Button>}
+                  {paid && !download && <Button size="lg" disabled={busy} onClick={read}>重新读取</Button>}
+                  {identity && !paid && !needRecovery && !download && (
+                    <Button size="lg" disabled={busy || order?.status === "rejected"} onClick={payOrResume}>
+                      {busy ? "正在处理…" : waiting ? "查询原交易" : order ? "继续原订单" : "继续结账 · 0.1 WINJ"}
+                    </Button>
+                  )}
+                  {needRecovery && <Button variant="outline" disabled={busy} onClick={() => setRecovery(true)}>导入密钥或恢复原订单</Button>}
+                  {identity && !candidate && (
+                    <div className="suite-v5-key-actions">
+                      <span className="suite-v5-help">{savedKey === identity.publicKey ? "密钥已保存在此浏览器" : "密钥已载入 · 可保存或下载备份"}</span>
+                      {paid && <span className="suite-v5-help">付款已核验</span>}
+                      <Button variant="outline" disabled={busy || savedKey === identity.publicKey || awaitingKey} onClick={() => void saveKey()}>在此浏览器保存读取密钥</Button>
+                      <Button variant="outline" disabled={busy} onClick={() => downloadJSON(identity, keyFilename)}>下载读取密钥</Button>
+                    </div>
+                  )}
+                </>
+              )}
+
               <Collapsible open={recovery} onOpenChange={setRecovery}>
                 <CollapsibleTrigger render={<Button variant="ghost" className="w-full justify-between" />}>
-                  {order ? "订单详情与恢复" : "已有订单或读取密钥"} <ChevronDown />
+                  订单详情与恢复 <ChevronDown />
                 </CollapsibleTrigger>
-                <CollapsibleContent className="suite-v5-recovery grid gap-3 pt-2">
-                  {order && (
-                    <dl className="grid gap-1 text-xs wrap-anywhere" aria-label="付款回执">
-                      <div>订单 <code>{order.id}</code></div>
-                      <div>{order.grantId ? orderStatus.settled : orderStatus[order.status ?? "pending"]}</div>
-                      {order.recipient && !order.grantId && <div>CypherOS 收款地址 <code>{order.recipient}</code></div>}
-                      {knownTransaction && <div>原交易 <code>{knownTransaction}</code></div>}
-                      {order.receipt?.block && <div>最终确认区块 {order.receipt.block}</div>}
-                      {order.paymentReceipt?.finalized === false && (
-                        <div>观察区块 {order.paymentReceipt.block} · 最终区块 {order.paymentReceipt.finalizedBlock ?? "未知"}</div>
-                      )}
-                    </dl>
+                <CollapsibleContent className="suite-v5-recovery suite-v5-checkout-section">
+                  {orderSummary && (
+                    <>
+                      <section className="suite-v5-checkout-section">
+                        <h3>订单信息</h3>
+                        <dl className="suite-v5-order-fields">
+                          <div><dt>订单号</dt><dd><code>{orderSummary.id}</code></dd></div>
+                          <div><dt>状态</dt><dd>{orderSummary.grantId ? orderStatus.settled : orderStatus[orderSummary.status ?? "pending"]}</dd></div>
+                          {order?.buyer && <div><dt>买家地址</dt><dd><code>{order.buyer}</code></dd></div>}
+                          {order?.recipient && <div><dt>收款地址</dt><dd><code>{order.recipient}</code></dd></div>}
+                        </dl>
+                      </section>
+                      <Separator />
+                      <section className="suite-v5-checkout-section">
+                        <h3>链上回执</h3>
+                        <dl className="suite-v5-order-fields">
+                          <div><dt>原交易</dt><dd><code>{orderSummary.transaction ?? orderSummary.receipt?.transaction ?? "待登记"}</code></dd></div>
+                          {orderSummary.receipt?.block && <div><dt>最终确认区块</dt><dd>{orderSummary.receipt.block}</dd></div>}
+                          {orderSummary.paymentReceipt?.finalized === false && <div><dt>观察区块</dt><dd>{orderSummary.paymentReceipt.block} · 最终区块 {orderSummary.paymentReceipt.finalizedBlock ?? "未知"}</dd></div>}
+                        </dl>
+                      </section>
+                    </>
                   )}
-                  {!showKeyInput && !download && <div className="grid gap-2">
-                    <Label htmlFor={keyId}>载入读取密钥</Label>
-                    <Input id={keyId} type="file" accept=".json,application/json" className="h-10"
+                  <Separator />
+                  <section className="suite-v5-checkout-section">
+                    <h3>读取密钥</h3>
+                    <Label htmlFor={keyId}>导入读取密钥</Label>
+                    <Input id={keyId} type="file" accept=".json,application/json" disabled={!scope || busy || restoring}
                       onChange={(event) => {
                         const file = event.target.files?.[0];
                         event.target.value = "";
-                        if (file) void loadKey(file);
+                        if (file) void prepareKey(file);
                       }} />
-                  </div>}
-                  {!order?.grantId && <div className="grid gap-2">
-                    <Button variant="outline" onClick={() => void generateKey()}>下载备用读取密钥</Button>
-                    <Button variant="outline" disabled={!connectedToTestnet || !identity} onClick={() => void runWithWallet(async (flow, wallet, check) => {
-                      const found = await flow.listOrders(wallet, check);
-                      setOrders(found);
-                      setSelected(found[0] ?? null);
-                      setTransaction("");
-                      setStatus(found.length ? "已找到订单。使用原密钥可查询付款，使用新密钥可签名换钥。" : "当前钱包没有此 Release 的订单。");
-                    })}>签名查询原订单</Button>
-                  </div>}
-                  {orders.length > 0 && (
-                    <fieldset className="grid min-w-0 gap-2 border-0 p-0">
-                      <legend className="mb-2 text-sm font-medium">选择原订单</legend>
-                      {orders.map((item) => (
-                        <label key={item.id} className="flex items-start gap-2 text-xs wrap-anywhere">
-                          <input type="radio" name={transactionId} checked={selected?.id === item.id}
-                            onChange={() => { setSelected(item); setTransaction(""); }} />
-                          <span>{orderStatus[item.status ?? "pending"]} · {item.id}{item.receipt?.transaction && <><br />{item.receipt.transaction}</>}</span>
-                        </label>
-                      ))}
-                      {selected && selected.status !== "rejected" && (
-                        <>
-                          {!recovered && <div className="grid gap-2">
-                            <Label htmlFor={transactionId}>原付款交易哈希</Label>
-                            <Input id={transactionId} value={originalHash || transaction} readOnly={Boolean(originalHash)}
-                              onChange={(event) => setTransaction(event.target.value)} spellCheck={false} autoComplete="off"
-                              placeholder="0x…" />
-                          </div>}
-                          <Button variant="outline" disabled={!recovered && !transactionHash.test(manualHash)}
-                            onClick={() => void runWithWallet(async (flow, wallet, check) => {
-                              await flow.recoverKey(wallet, selected, manualHash, check);
-                              setStatus("订单读取密钥已确认。请备份该文件，再读取 Release。");
-                              setOrders([]);
-                              setSelected(null);
-                            })}>核验原订单并确认读取密钥</Button>
-                        </>
-                      )}
-                    </fieldset>
-                  )}
+                    {candidate && (
+                      <div className="suite-v5-key-actions">
+                        <p className="suite-v5-help">候选密钥会在授权恢复成功后替换当前密钥。</p>
+                        <Button variant="outline" disabled={busy} onClick={() => downloadJSON(candidate, keyFilename)}>下载候选密钥</Button>
+                        <Button variant="ghost" disabled={busy} onClick={() => { setCandidate(null); setOrders([]); setSelected(null); }}>放弃候选密钥</Button>
+                      </div>
+                    )}
+                  </section>
+                  <Separator />
+                  <section className="suite-v5-checkout-section">
+                    <h3>恢复操作</h3>
+                    <Button variant="outline" disabled={!scope || busy || restoring} onClick={() => void runWithWallet(key, "lookup")}>签名查询原订单</Button>
+                    {identity && <Button variant="outline" disabled={!scope || busy || restoring} onClick={() => void prepareKey()}>生成恢复密钥</Button>}
+                    {orders.length > 0 && (
+                      <fieldset className="suite-v5-checkout-section min-w-0 border-0 p-0" disabled={busy}>
+                        <legend className="mb-2 text-sm font-medium">选择原订单</legend>
+                        {orders.map((item) => (
+                          <label key={item.id} className="flex items-start gap-2 wrap-anywhere">
+                            <input type="radio" name={transactionId} checked={selected?.id === item.id}
+                              onChange={() => { setSelected(item); setTransaction(""); }} />
+                            <span>{orderStatus[item.status ?? "pending"]} · <code>{item.id}</code></span>
+                          </label>
+                        ))}
+                        {selected && selected.status !== "rejected" && (
+                          <>
+                            {selected.status !== "settled" && (
+                              <>
+                                <Label htmlFor={transactionId}>原付款交易哈希</Label>
+                                <Input id={transactionId} className="font-mono" value={originalHash || transaction} readOnly={Boolean(originalHash)}
+                                  onChange={(event) => setTransaction(event.target.value)} spellCheck={false} autoComplete="off" placeholder="0x…" />
+                              </>
+                            )}
+                            {key && selected.status === "settled" && selected.keyMatches === undefined && (
+                              <Button variant="outline" onClick={() => void runWithWallet(key, async (flow, wallet, check) => {
+                                await flow.readRelease(wallet, check);
+                                await rememberOrder({ ...selected, buyer: wallet.address.toLowerCase() }, key, key !== identity, check);
+                              })}>签名核对读取授权</Button>
+                            )}
+                            {!selected.keyMatches && (
+                              <Button variant="outline" disabled={!key || (selected.status !== "settled" && !transactionHash.test(manualHash))}
+                                onClick={() => void runWithWallet(key, async (flow, wallet, check) => {
+                                  await flow.recoverKey(wallet, selected, manualHash, check);
+                                  setOrders([]);
+                                  setSelected(null);
+                                  setStatus("已恢复原订单的读取授权。");
+                                }, { replace: true })}>核验原订单并恢复密钥</Button>
+                            )}
+                          </>
+                        )}
+                      </fieldset>
+                    )}
+                  </section>
                 </CollapsibleContent>
               </Collapsible>
-            )}
-          </>
-        )}
+            </>
+          )}
+        </div>
       </DialogContent>
     </Dialog>
   );

@@ -65,11 +65,6 @@ interface WalletSession {
   connected: Connected;
 }
 
-interface WalletConnectAttempt {
-  cancelled: boolean;
-  provider: Eip1193 | null;
-}
-
 const Ctx = createContext<WalletState | null>(null);
 const LS_PROVIDER = "igit-wallet-provider";
 
@@ -128,7 +123,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [walletConnectPairing, setWalletConnectPairing] = useState(false);
   const sessionRef = useRef<WalletSession | null>(null);
   const connectingRef = useRef(false);
-  const walletConnectAttemptRef = useRef<WalletConnectAttempt | null>(null);
+  const walletConnectAttemptRef = useRef<symbol | null>(null);
 
   const clearSession = useCallback((removeStored = true) => {
     sessionRef.current = null;
@@ -155,9 +150,10 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     resolution: SessionResolution,
     ethAddress: string,
     persist = false,
+    canAdopt: () => boolean = () => true,
   ): Promise<boolean> => {
     const current = sessionRef.current;
-    if (current && (current.resolution.provider !== resolution.provider || current.resolution.walletId !== resolution.walletId)) return false;
+    if (!persist && current && (current.resolution.provider !== resolution.provider || current.resolution.walletId !== resolution.walletId)) return false;
     const definition = SUPPORTED_WALLETS.find((wallet) => wallet.id === resolution.walletId);
     const label = resolution.walletId === WALLETCONNECT_ID ? WALLETCONNECT_LABEL : definition?.label;
     if (!label || !validEthAddress(ethAddress)) return false;
@@ -170,8 +166,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // A locked or temporarily unavailable extension can still expose its account.
     }
-    if (sessionRef.current && (sessionRef.current.resolution.provider !== resolution.provider
-      || sessionRef.current.resolution.walletId !== resolution.walletId)) return false;
+    if (!canAdopt() || sessionRef.current !== current) return false;
     const next: Connected = {
       kind: "evm",
       id: resolution.walletId,
@@ -196,12 +191,12 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   }), []);
 
   const cancelWalletConnect = useCallback(() => {
-    const attempt = walletConnectAttemptRef.current;
-    if (attempt) {
-      attempt.cancelled = true;
-      cancelWalletConnectPairing();
-      if (attempt.provider) void disconnectWalletConnect(attempt.provider);
-    }
+    if (!walletConnectAttemptRef.current) return;
+    walletConnectAttemptRef.current = null;
+    cancelWalletConnectPairing();
+    connectingRef.current = false;
+    setConnecting(false);
+    setWalletConnectPairing(false);
     setWalletConnectUri("");
   }, []);
 
@@ -262,56 +257,54 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const connectWalletConnect = useCallback(async () => {
     if (connectingRef.current) return false;
     connectingRef.current = true;
-    const attempt: WalletConnectAttempt = { cancelled: false, provider: null };
+    const attempt = Symbol();
     walletConnectAttemptRef.current = attempt;
+    const isCurrent = () => walletConnectAttemptRef.current === attempt;
     setConnecting(true);
     setWalletConnectPairing(true);
     setWalletConnectUri("");
     setError("");
     clearQueryCache();
-    const previous = sessionRef.current;
     try {
-      const provider = await startWalletConnect(setWalletConnectUri);
-      attempt.provider = provider;
-      if (attempt.cancelled) throw new WalletConnectPairingCancelledError();
+      const provider = await startWalletConnect(uri => { if (isCurrent()) setWalletConnectUri(uri); });
+      if (!isCurrent()) return false;
       const ethAddress = firstAccount(provider.accounts)
         ?? firstAccount(await provider.request({ method: "eth_accounts" }));
-      if (attempt.cancelled) throw new WalletConnectPairingCancelledError();
+      if (!isCurrent()) return false;
       if (!ethAddress) throw new Error("WalletConnect returned no valid account");
       const cfg = loadConfig();
       const { ensureWalletChain, walletChainId } = await import("./transport");
-      if (attempt.cancelled) throw new WalletConnectPairingCancelledError();
+      if (!isCurrent()) return false;
       await ensureWalletChain(provider, cfg);
-      if (attempt.cancelled) throw new WalletConnectPairingCancelledError();
+      if (!isCurrent()) return false;
       const activeChain = await walletChainId(provider);
-      if (attempt.cancelled) throw new WalletConnectPairingCancelledError();
+      if (!isCurrent()) return false;
       if (activeChain !== BigInt(cfg.evmChainId)) {
         throw new Error(`wallet is connected to the wrong EVM chain: ${activeChain.toString()}`);
       }
-      const adopted = await adoptAccount(walletConnectResolution(provider), ethAddress, true);
-      if (attempt.cancelled) {
-        if (sessionRef.current?.resolution.provider === provider) clearSession(true);
-        throw new WalletConnectPairingCancelledError();
-      }
+      const adopted = await adoptAccount(walletConnectResolution(provider), ethAddress, true, isCurrent);
+      if (!isCurrent()) return false;
       if (!adopted) throw new Error("WalletConnect session changed; choose the wallet again");
       return true;
     } catch (cause) {
-      if (attempt.cancelled && attempt.provider) await disconnectWalletConnect(attempt.provider);
-      if (!previous) clearSession(false);
-      setError(cause instanceof WalletConnectPairingCancelledError ? "" : formatWalletConnectError(cause));
+      if (isCurrent()) setError(cause instanceof WalletConnectPairingCancelledError ? "" : formatWalletConnectError(cause));
       return false;
     } finally {
-      if (walletConnectAttemptRef.current === attempt) walletConnectAttemptRef.current = null;
-      setWalletConnectPairing(false);
-      setWalletConnectUri("");
-      connectingRef.current = false;
-      setConnecting(false);
+      if (isCurrent()) {
+        walletConnectAttemptRef.current = null;
+        setWalletConnectPairing(false);
+        setWalletConnectUri("");
+        connectingRef.current = false;
+        setConnecting(false);
+      }
     }
-  }, [adoptAccount, clearSession, walletConnectResolution]);
+  }, [adoptAccount, walletConnectResolution]);
 
   const restoreWalletConnectConnection = useCallback(async () => {
+    const canRestore = () => !connectingRef.current && localStorage.getItem(LS_PROVIDER) === WALLETCONNECT_ID;
     try {
       const provider = await restoreWalletConnect();
+      if (!canRestore()) return;
       if (!provider) {
         if (typeof localStorage !== "undefined") localStorage.removeItem(LS_PROVIDER);
         return;
@@ -322,7 +315,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         if (typeof localStorage !== "undefined") localStorage.removeItem(LS_PROVIDER);
         return;
       }
-      await adoptAccount(walletConnectResolution(provider), ethAddress, false);
+      await adoptAccount(walletConnectResolution(provider), ethAddress, false, canRestore);
     } catch {
       // Silent restore must never open a QR prompt or show a blocking error.
     }
@@ -339,24 +332,27 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     if (!definition || !resolution) return;
     try {
       const accounts = await resolution.provider.request({ method: "eth_accounts" });
+      if (connectingRef.current || localStorage.getItem(LS_PROVIDER) !== walletId) return;
       const ethAddress = firstAccount(accounts);
       if (!ethAddress) {
         clearSession(true);
         return;
       }
-      await adoptAccount(resolution, ethAddress, false);
+      await adoptAccount(resolution, ethAddress, false,
+        () => !connectingRef.current && localStorage.getItem(LS_PROVIDER) === walletId);
     } catch {
       // Silent restore must never trigger permission or chain-switch prompts.
     }
   }, [adoptAccount, clearSession]);
 
   const disconnect = useCallback(() => {
+    cancelWalletConnect();
     const current = sessionRef.current;
     if (current?.resolution.walletId === WALLETCONNECT_ID) {
       void disconnectWalletConnect(current.resolution.provider);
     }
     clearSession(true);
-  }, [clearSession]);
+  }, [cancelWalletConnect, clearSession]);
 
   useEffect(() => {
     if (typeof localStorage === "undefined") return;
