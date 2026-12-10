@@ -38,6 +38,7 @@
     "diff": "^9.0.0",
     "dompurify": "^3.4.12",
     "highlight.js": "^11.11.1",
+    "html-react-parser": "^6.1.12",
     "isomorphic-git": "^1.27.1",
     "leaflet": "^1.9.4",
     "lucide-react": "^1.28.0",

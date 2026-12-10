@@ -82,13 +82,13 @@
 .markdown-body ul { list-style: disc; }
 .markdown-body ol { list-style: decimal; }
 .markdown-body a { color: var(--accent-3); text-decoration: underline; }
-.markdown-body code {
+.markdown-body code:not([data-slot="code-block-code"]) {
   background: rgba(110, 130, 165, 0.18);
   border-radius: 4px;
   padding: 1.5px 5px;
   font-size: 0.84em;
 }
-.markdown-body pre {
+.markdown-body pre:not([data-slot="code-block-content"]) {
   background: var(--bg-inset);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -97,7 +97,7 @@
   font-size: 0.84em;
   line-height: 1.55;
 }
-.markdown-body pre code {
+.markdown-body pre:not([data-slot="code-block-content"]) code {
   background: none;
   padding: 0;
 }

@@ -73,9 +73,7 @@
   font-size: 0.78rem;
 }
 
-.suite-v5-repo-meta code,
-.suite-v5-file-list code,
-.suite-v5-release-version code {
+.suite-v5-repo-meta code {
   overflow-wrap: anywhere;
   font-size: 0.8rem;
 }
@@ -93,46 +91,25 @@
   margin: 0.45rem 0;
 }
 
-.suite-v5-release-summary p {
-  max-width: 48rem;
-  margin: 0.35rem 0;
-  color: var(--fg-muted);
-}
-
-.suite-v5-release-version {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1rem;
-  margin-top: 0.85rem;
-  color: var(--fg-muted);
-  font-size: 0.78rem;
-}
-
 .suite-v5-price {
   flex: 0 0 auto;
   font-size: 1.15rem;
   white-space: nowrap;
 }
 
-.suite-v5-file-list {
-  display: grid;
-  gap: 0.65rem;
-  margin: 0;
+.suite-v5-release-notes {
   padding: 1rem clamp(1rem, 2vw, 1.5rem);
-  list-style: none;
   border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
 }
 
-.suite-v5-file-list li {
-  display: flex;
-  justify-content: space-between;
-  gap: 1rem;
+.suite-v5-release-notes > h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+  font-weight: 600;
 }
 
-.suite-v5-file-list li code:last-child {
-  color: var(--fg-muted);
-  text-align: right;
+.suite-v5-release-notes .markdown-body {
+  padding: 0;
 }
 
 .suite-v5-purchase-action {
@@ -141,6 +118,7 @@
   justify-content: flex-end;
   gap: 1rem;
   padding: 1rem clamp(1rem, 2vw, 1.5rem);
+  border-top: 1px solid var(--border);
 }
 
 .suite-v5-checkout-popup {
@@ -352,14 +330,9 @@
 
 @media (max-width: 700px) {
   .suite-v5-repo-head,
-  .suite-v5-release-summary,
-  .suite-v5-file-list li {
+  .suite-v5-release-summary {
     flex-direction: column;
     align-items: flex-start;
-  }
-
-  .suite-v5-file-list li code:last-child {
-    text-align: left;
   }
 
   .suite-v5-purchase-action {

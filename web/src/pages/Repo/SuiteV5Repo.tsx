@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { ExternalLink, LockKeyhole, PackageCheck } from "lucide-react";
+import { Markdown } from "@/components/Markdown";
 import { loadConfig, networkProfile } from "../../lib/profile";
 import { readSuiteV5Repository, suiteV5ReleaseMessage, type SuiteV5Repository } from "../../lib/suite-v5";
 import { toInjectiveAddress } from "../../lib/address";
@@ -25,7 +26,7 @@ interface FixedReleaseCatalog {
   resource: string;
   digest: string;
   title: string;
-  description: string;
+  description?: string;
   filename: string;
   amount: string;
   signature: `0x${string}`;
@@ -37,6 +38,9 @@ const siteOrigin = "https://www.igit.xyz";
 const releaseApiOrigin = siteOrigin;
 const releaseApiBase = "/api/suite-v5";
 const expectedPrice = "100000000000000000";
+const paymentSystemTitle = "Injective CypherOS Payment System";
+const legacyDemoTitle = /^Suite v5 demo\b/i;
+const legacyDemoDescription = /^A testnet release containing the single selected test file\.?$/i;
 
 function validReleaseOrigin(value: string): boolean {
   try {
@@ -94,7 +98,7 @@ export default function SuiteV5Repo() {
           fetch(new URL(`${releaseApiBase}/profile`, releaseApiOrigin), { cache: "no-store", credentials: "omit", redirect: "error" }),
           fetch(new URL(`${releaseApiBase}/catalog`, releaseApiOrigin), { cache: "no-store", credentials: "omit", redirect: "error" }),
         ]);
-        if (!profileResponse.ok || !catalogResponse.ok) throw new Error("The fixed Release service is unavailable.");
+        if (!profileResponse.ok || !catalogResponse.ok) throw new Error("The Release service is unavailable.");
         const [serviceProfile, catalog] = await Promise.all([
           profileResponse.json() as Promise<CheckoutProfile>,
           catalogResponse.json() as Promise<{ release?: FixedReleaseCatalog }>,
@@ -110,7 +114,7 @@ export default function SuiteV5Repo() {
             !/^[a-f0-9]{64}$/.test(listed.digest) || !/^[A-Za-z0-9._-]{1,100}$/.test(listed.filename) ||
             !/^0x[0-9a-f]{40}$/.test(serviceProfile.publisher) || !/^[a-f0-9]{32}$/.test(listed.resource) ||
             !matchesBinding(listed.binding, resolved)) {
-          throw new Error("The fixed Release is not bound to this Suite v5 repository.");
+          throw new Error("The Release is not bound to this Suite v5 repository.");
         }
         const { verifyMessage } = await import("viem");
         const validSignature = await verifyMessage({
@@ -118,7 +122,7 @@ export default function SuiteV5Repo() {
           signature: listed.signature,
           message: suiteV5ReleaseMessage(serviceProfile, listed.resource, listed.manifest, listed.binding),
         });
-        if (!validSignature) throw new Error("The fixed Release signature is invalid.");
+        if (!validSignature) throw new Error("The Release signature is invalid.");
         if (!cancelled) setRelease({ catalog: listed, profile: serviceProfile });
       } catch (reason) {
         if (!cancelled) setError(formatError(reason));
@@ -136,13 +140,16 @@ export default function SuiteV5Repo() {
   }
 
   const catalog = release?.catalog;
+  const title = typeof catalog?.title === "string" ? catalog.title.trim() : "";
+  const notes = typeof catalog?.description === "string" ? catalog.description : "";
+  const hasNotes = notes.trim() && !legacyDemoDescription.test(notes.trim());
   return (
     <div className="suite-v5-page">
       <header className="suite-v5-repo-head">
         <div>
           <div className="suite-v5-eyebrow"><LockKeyhole size={14} /> Injective EVM · Suite v5 · chain 1439</div>
           <h1><span>{toInjectiveAddress(repository.owner)}</span> / {repository.name}</h1>
-          <p className="suite-v5-description">This repository’s Git data is encrypted. The author-selected Release below contains only the listed files.</p>
+          <p className="suite-v5-description">This repository’s Git data is encrypted.</p>
         </div>
         <a className="suite-v5-explorer" href={`${profile.evmExplorer}/address/${repository.directory}`} target="_blank" rel="noreferrer">
           <ExternalLink size={14} /> Directory
@@ -156,32 +163,28 @@ export default function SuiteV5Repo() {
         <div><span>Ref revision</span><code>{repository.revision}</code></div>
       </section>
 
-      {repository.frozen && <p className="suite-v5-notice" role="status">The repository is frozen. Existing fixed Releases remain available.</p>}
+      {repository.frozen && <p className="suite-v5-notice" role="status">The repository is frozen. Existing Releases remain available.</p>}
       {!release && <section className="suite-v5-release-empty"><PackageCheck size={19} /><span>
         {validReleaseOrigin(releaseApiOrigin)
-          ? "No verified fixed Release is available for this repository."
-          : "The fixed Release API has not been configured for this deployment."}
+          ? "No verified Release is available for this repository."
+          : "The Release API has not been configured for this deployment."}
       </span></section>}
 
       {release && catalog && (
         <section className="suite-v5-release-card" aria-labelledby="suite-v5-release-title">
           <div className="suite-v5-release-summary">
             <div>
-              <div className="suite-v5-eyebrow"><PackageCheck size={14} /> Fixed Release</div>
-              <h2 id="suite-v5-release-title">{catalog.title}</h2>
-              <p>{catalog.description}</p>
-              <div className="suite-v5-release-version">
-                <span>Source commit <code>{catalog.binding.sourceCommit}</code></span>
-                <span>{catalog.binding.files.length} selected {catalog.binding.files.length === 1 ? "file" : "files"}</span>
-              </div>
+              <div className="suite-v5-eyebrow"><PackageCheck size={14} aria-hidden /> Release</div>
+              <h2 id="suite-v5-release-title">{title && !legacyDemoTitle.test(title) ? title : paymentSystemTitle}</h2>
             </div>
             <b className="suite-v5-price">0.1 WINJ</b>
           </div>
-          <ul className="suite-v5-file-list">
-            {catalog.binding.files.map((file) => (
-              <li key={file.path}><code>{file.path}</code><code>SHA-256 {file.sha256}</code></li>
-            ))}
-          </ul>
+          {hasNotes && (
+            <section className="suite-v5-release-notes" aria-labelledby="suite-v5-release-notes-title">
+              <h3 id="suite-v5-release-notes-title">Release notes</h3>
+              <Markdown text={notes} codeBlocks />
+            </section>
+          )}
           <div className="suite-v5-purchase-action">
             <SuiteV5Checkout key={JSON.stringify([release.profile.directory, catalog.resource, catalog.digest])}
               profile={release.profile} release={catalog} evmExplorer={profile.evmExplorer} />

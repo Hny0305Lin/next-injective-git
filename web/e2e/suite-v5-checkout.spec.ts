@@ -278,7 +278,7 @@ async function openCheckout(page: Page) {
   const dialog = dialogFor(page);
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("heading", { level: 2 })).toHaveText("Injective CypherOS Payment System");
-  await expect(dialog.getByText("固定 Release · 0.1 WINJ", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Release · 0.1 WINJ", { exact: true })).toBeVisible();
   return dialog;
 }
 
@@ -316,6 +316,38 @@ async function assertCloseOnly(page: Page, dialog: Locator, touch = false) {
   else await page.mouse.click(3, 3);
   await expect(dialog).toBeVisible();
 }
+
+test("shows author-written release notes with copyable code and omits the locked file details", async ({ page, context }) => {
+  const release = publication();
+  release.catalog.title = "Suite v5 demo fixed release";
+  release.catalog.description = "A testnet release containing the single selected test file.";
+  await mockRepository(page, () => release);
+  await page.goto(repositoryUrl);
+  const card = page.getByRole("region", { name: "Injective CypherOS Payment System" });
+  const notes = card.getByRole("region", { name: "Release notes" });
+
+  await expect(card.getByText("Release", { exact: true })).toBeVisible();
+  await expect(card.getByText(release.catalog.title, { exact: true })).toHaveCount(0);
+  await expect(notes).toHaveCount(0);
+  await expect(card).not.toContainText(/selected files?|SHA-256|Source commit/);
+  for (const file of baseBinding.files) {
+    await expect(card).not.toContainText(file.path);
+    await expect(card).not.toContainText(file.sha256);
+  }
+
+  const snippet = 'printf "<release>\\n"';
+  release.catalog.description = ["**Highlights**", "", "- Author-written notes", "", "```bash", snippet, "```"].join("\n");
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.reload();
+  await expect(notes.locator("strong")).toHaveText("Highlights");
+  await expect(notes.getByRole("listitem")).toHaveText("Author-written notes");
+  const codeBlock = notes.locator('[data-slot="code-block"]');
+  await expect(codeBlock.getByText("bash", { exact: true })).toBeVisible();
+  await expect(codeBlock.locator("pre code")).toHaveText(snippet);
+  await codeBlock.getByRole("button", { name: "Copy", exact: true }).click();
+  await expect(codeBlock.getByRole("button", { name: "Copied", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(snippet);
+});
 
 test("purchases once, verifies the downloaded tar, and reads through reload and browser tab reopen", async ({ page, context }) => {
   const release = publication();
@@ -397,7 +429,7 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   expect(requests).toEqual(["challenge", "order", "payment-submitted", "settle-cypheros", "challenge", "access"]);
   expect(await page.evaluate(() => (window as any).fixturePayments)).toBe(1);
 
-  expect(await buttonSize(close(dialog))).toEqual({ width: 18, height: 18 });
+  expect(await buttonSize(close(dialog))).toEqual({ width: 24, height: 24 });
   await close(dialog).focus();
   await page.keyboard.press("Enter");
   await expect(dialog).toBeHidden();
@@ -509,7 +541,7 @@ test.describe("mobile checkout", () => {
     await dialog.getByRole("button", { name: "在此浏览器保存读取密钥" }).click();
     await dialog.getByRole("button", { name: "重新读取" }).click();
     await expect(downloadLink(dialog)).toBeVisible();
-    expect(await buttonSize(close(dialog))).toEqual({ width: 18, height: 18 });
+    expect(await buttonSize(close(dialog))).toEqual({ width: 24, height: 24 });
     await close(dialog).tap();
     await expect(dialog).toBeHidden();
     await expect(redownloadLink(page)).toBeVisible();
