@@ -186,29 +186,9 @@
   font-weight: 600;
 }
 
-.suite-v5-order-fields {
-  display: grid;
-  gap: 0.375rem;
-  margin: 0;
-  font-size: 0.875rem;
-  overflow-wrap: anywhere;
-}
-
-.suite-v5-order-fields > div {
-  display: grid;
-  grid-template-columns: 5.75rem minmax(0, 1fr);
-  gap: 0.5rem;
-}
-
-.suite-v5-order-fields dt, .suite-v5-help {
-  color: var(--muted-foreground);
-}
-
-.suite-v5-order-fields dd, .suite-v5-help {
-  margin: 0;
-}
-
 .suite-v5-help {
+  margin: 0;
+  color: var(--muted-foreground);
   font-size: 0.8125rem;
 }
 

@@ -73,11 +73,11 @@ function DownloadArea({ download, filename }: { download: VerifiedDownload; file
         <ReleaseDownloadLink download={download} filename={filename} />
         <Button variant="outline" size="lg" disabled><Printer aria-hidden /> 打印小票</Button>
       </div>
-      <dl className="suite-v5-order-fields">
-        <div><dt>归档文件名</dt><dd>{filename}</dd></div>
-        <div><dt>归档大小</dt><dd>{download.size.toLocaleString()} 字节</dd></div>
-        <div><dt>SHA-256</dt><dd><code>{download.digest}</code></dd></div>
-      </dl>
+      <CheckoutDetailsTable title="归档详情" titleClassName="sr-only">
+        <CheckoutDetailsRow label="归档文件名">{filename}</CheckoutDetailsRow>
+        <CheckoutDetailsRow label="归档大小">{download.size.toLocaleString()} 字节</CheckoutDetailsRow>
+        <CheckoutDetailsRow label="SHA-256"><code>{download.digest}</code></CheckoutDetailsRow>
+      </CheckoutDetailsTable>
       {download.files.length > 0 && (
         <>
           <h3>包内文件 · {download.files.length} 个</h3>
@@ -107,11 +107,11 @@ function DownloadArea({ download, filename }: { download: VerifiedDownload; file
   );
 }
 
-function OrderDetailsTable({ title, children }: { title: string; children: ReactNode }) {
+function CheckoutDetailsTable({ title, titleClassName, children }: { title: string; titleClassName?: string; children: ReactNode }) {
   const headingId = useId();
   return (
     <section className="suite-v5-checkout-section" aria-labelledby={headingId}>
-      <h3 id={headingId}>{title}</h3>
+      <h3 id={headingId} className={titleClassName}>{title}</h3>
       <div className="overflow-hidden rounded-md border border-border">
         <Table aria-labelledby={headingId} className="table-fixed">
           <TableBody>{children}</TableBody>
@@ -121,7 +121,7 @@ function OrderDetailsTable({ title, children }: { title: string; children: React
   );
 }
 
-function OrderDetailsRow({ label, children }: { label: string; children: ReactNode }) {
+function CheckoutDetailsRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <TableRow className="border-border">
       <TableHead scope="row" className="h-auto w-[35%] bg-muted/40 px-2.5 py-2.5 whitespace-normal text-muted-foreground sm:w-32 sm:px-3">
@@ -653,35 +653,35 @@ export function SuiteV5Checkout({ profile, release, evmExplorer }: { profile: Ch
                 <CollapsibleContent className="suite-v5-recovery suite-v5-checkout-section">
                   {orderSummary && (
                     <>
-                      <OrderDetailsTable title="订单信息">
-                        <OrderDetailsRow label="订单号"><code>{orderSummary.id}</code></OrderDetailsRow>
-                        <OrderDetailsRow label="状态">
+                      <CheckoutDetailsTable title="订单信息">
+                        <CheckoutDetailsRow label="订单号"><code>{orderSummary.id}</code></CheckoutDetailsRow>
+                        <CheckoutDetailsRow label="状态">
                           <Badge variant={summaryStatus === "settled" ? "default" : "secondary"}
                             className="h-auto max-w-full whitespace-normal">
                             {orderStatus[summaryStatus]}
                           </Badge>
-                        </OrderDetailsRow>
-                        {order?.buyer && <OrderDetailsRow label="买家地址"><code>{order.buyer}</code></OrderDetailsRow>}
-                        {order?.recipient && <OrderDetailsRow label="收款地址"><code>{order.recipient}</code></OrderDetailsRow>}
-                      </OrderDetailsTable>
+                        </CheckoutDetailsRow>
+                        {order?.buyer && <CheckoutDetailsRow label="买家地址"><code>{order.buyer}</code></CheckoutDetailsRow>}
+                        {order?.recipient && <CheckoutDetailsRow label="收款地址"><code>{order.recipient}</code></CheckoutDetailsRow>}
+                      </CheckoutDetailsTable>
                       <Separator />
-                      <OrderDetailsTable title="链上回执">
-                        <OrderDetailsRow label="原交易">
+                      <CheckoutDetailsTable title="链上回执">
+                        <CheckoutDetailsRow label="原交易">
                           {summaryTransaction ? (
                             <ReceiptLink href={`${evmExplorer}/tx/${encodeURIComponent(summaryTransaction)}`}>{summaryTransaction}</ReceiptLink>
                           ) : <span className="text-muted-foreground">待登记</span>}
-                        </OrderDetailsRow>
+                        </CheckoutDetailsRow>
                         {summaryBlock && (
-                          <OrderDetailsRow label="最终确认区块">
+                            <CheckoutDetailsRow label="最终确认区块">
                             <ReceiptLink href={`${evmExplorer}/block/${encodeURIComponent(summaryBlock)}`}>{String(summaryBlock)}</ReceiptLink>
-                          </OrderDetailsRow>
+                            </CheckoutDetailsRow>
                         )}
                         {orderSummary.paymentReceipt?.finalized === false && (
-                          <OrderDetailsRow label="观察区块">
+                          <CheckoutDetailsRow label="观察区块">
                             <code>{orderSummary.paymentReceipt.block}</code> · 最终区块 <code>{orderSummary.paymentReceipt.finalizedBlock ?? "未知"}</code>
-                          </OrderDetailsRow>
+                          </CheckoutDetailsRow>
                         )}
-                      </OrderDetailsTable>
+                      </CheckoutDetailsTable>
                     </>
                   )}
                   {showKeyImport && <Separator />}
