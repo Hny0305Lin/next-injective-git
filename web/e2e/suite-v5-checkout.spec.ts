@@ -338,8 +338,8 @@ test("rejects an explicit unapproved Suite v5 directory", async ({ page }) => {
   await expect(page.getByRole("alert").filter({ hasText: "This Suite v5 Directory is not enabled for Injective Testnet." })).toBeVisible();
 });
 
-test("shows author-written release notes with copyable code and omits the locked file details", async ({ page, context }) => {
-  const release = publication();
+test("shows scoped release notes with copyable code and omits the locked file details", async ({ page, context }) => {
+  let release = publication();
   release.catalog.title = "Suite v5 demo fixed release";
   release.catalog.description = "A testnet release containing the single selected test file.";
   await mockRepository(page, () => release);
@@ -351,6 +351,20 @@ test("shows author-written release notes with copyable code and omits the locked
   await expect(card.getByText(release.catalog.title, { exact: true })).toHaveCount(0);
   await expect(notes).toHaveCount(0);
   await expect(card).not.toContainText(/selected files?|SHA-256|Source commit/);
+  for (const file of baseBinding.files) {
+    await expect(card).not.toContainText(file.path);
+    await expect(card).not.toContainText(file.sha256);
+  }
+
+  const { title, description } = release.catalog;
+  release = publication("744efe4cffad8e777facfcaf24c95e4d");
+  Object.assign(release.catalog, { title, description });
+  await page.reload();
+  await expect(notes.getByRole("heading", { name: "恢复原订单" })).toBeVisible();
+  await expect(notes.locator('[data-slot="code-block"] pre code')).toHaveText([
+    "Get-FileHash -Algorithm SHA256 -LiteralPath './release.tar'",
+    "sha256sum -- ./release.tar",
+  ]);
   for (const file of baseBinding.files) {
     await expect(card).not.toContainText(file.path);
     await expect(card).not.toContainText(file.sha256);
@@ -407,8 +421,11 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   expect(downloaded.suggestedFilename()).toBe("fixture.tar");
   const bytes = await readFile((await downloaded.path())!);
   expect(bytes).toEqual(archive);
-  await expect(dialog.getByText(sha256(bytes), { exact: true })).toBeVisible();
-  await expect(dialog.getByText(bytes.length.toLocaleString() + " 字节", { exact: true })).toBeVisible();
+  const archiveDetails = dialog.getByRole("table", { name: "归档详情" });
+  await expect(archiveDetails.getByRole("row")).toHaveCount(3);
+  await expect(archiveDetails.getByRole("row", { name: `归档文件名 ${downloaded.suggestedFilename()}` })).toBeVisible();
+  await expect(archiveDetails.getByRole("row", { name: `归档大小 ${bytes.length.toLocaleString()} 字节` })).toBeVisible();
+  await expect(archiveDetails.getByRole("row", { name: `SHA-256 ${sha256(bytes)}` })).toBeVisible();
   await expect(dialog.getByText("包内文件 · 2 个")).toBeVisible();
   let offset = 0;
   for (const { path } of files) {
@@ -576,7 +593,11 @@ test.describe("mobile checkout", () => {
     const transaction = receiptTable.getByText(originalTransaction, { exact: true });
     await expect(transaction).toBeVisible();
     expect(await transaction.evaluate(node => node.getClientRects().length)).toBeGreaterThan(1);
-    for (const name of ["订单信息", "链上回执"]) {
+    const archiveDetails = dialog.getByRole("table", { name: "归档详情" });
+    const archiveHash = archiveDetails.getByText(sha256(archive), { exact: true });
+    await expect(archiveHash).toBeVisible();
+    expect(await archiveHash.evaluate(node => node.getClientRects().length)).toBeGreaterThan(1);
+    for (const name of ["归档详情", "订单信息", "链上回执"]) {
       const table = dialog.getByRole("table", { name });
       expect(await table.evaluate(node => node.parentElement!.scrollWidth - node.parentElement!.clientWidth)).toBeLessThanOrEqual(1);
     }

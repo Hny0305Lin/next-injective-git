@@ -7,6 +7,7 @@ import { readSuiteV5Repository, suiteV5ReleaseMessage, type SuiteV5Repository } 
 import { toInjectiveAddress } from "../../lib/address";
 import { formatError } from "../../lib/errors";
 import { SuiteV5Checkout } from "./SuiteV5Checkout";
+import { cypherosReleaseNotes } from "./cypheros-release-notes";
 import type { CheckoutProfile } from "../../../../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-checkout.mjs";
 import "./suite-v5.css";
 
@@ -142,8 +143,9 @@ export default function SuiteV5Repo({ owner, repo }: { owner: string; repo: stri
 
   const catalog = release?.catalog;
   const title = typeof catalog?.title === "string" ? catalog.title.trim() : "";
-  const notes = typeof catalog?.description === "string" ? catalog.description : "";
-  const hasNotes = notes.trim() && !legacyDemoDescription.test(notes.trim());
+  const description = typeof catalog?.description === "string" ? catalog.description : "";
+  const siteNotes = catalog?.resource === cypherosReleaseNotes.resource ? cypherosReleaseNotes.markdown : "";
+  const notes = description.trim() && !legacyDemoDescription.test(description.trim()) ? description : siteNotes;
   return (
     <div className="suite-v5-page">
       <header className="suite-v5-repo-head">
@@ -180,16 +182,16 @@ export default function SuiteV5Repo({ owner, repo }: { owner: string; repo: stri
             </div>
             <b className="suite-v5-price">0.1 WINJ</b>
           </div>
-          {hasNotes && (
+          <div className="suite-v5-purchase-action">
+            <SuiteV5Checkout key={JSON.stringify([release.profile.directory, catalog.resource, catalog.digest])}
+              profile={release.profile} release={catalog} evmExplorer={profile.evmExplorer} />
+          </div>
+          {notes && (
             <section className="suite-v5-release-notes" aria-labelledby="suite-v5-release-notes-title">
               <h3 id="suite-v5-release-notes-title">Release notes</h3>
               <Markdown text={notes} codeBlocks />
             </section>
           )}
-          <div className="suite-v5-purchase-action">
-            <SuiteV5Checkout key={JSON.stringify([release.profile.directory, catalog.resource, catalog.digest])}
-              profile={release.profile} release={catalog} evmExplorer={profile.evmExplorer} />
-          </div>
         </section>
       )}
 
