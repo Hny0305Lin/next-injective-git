@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, CloudDownload, KeyRound, WalletCards } from "lucide-react";
+import { stringToHex } from "viem";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -15,6 +16,7 @@ import { loadConfig } from "@/lib/profile";
 import { loadCheckoutRecord, saveCheckoutKey, saveCheckoutOrder, setCheckoutKeyLookup } from "@/lib/suite-v5-checkout-storage";
 import { ensureWalletChain } from "@/lib/transport";
 import { truncateAddress } from "@/lib/utils";
+import { onWalletConnectSignatureSent, walletConnectCanSign, WALLETCONNECT_ID } from "@/lib/walletconnect";
 import {
   createReleaseCheckout, downloadJSON, encryptionIdentity, importReadingKey, readingKeyMarker, validateReadingKey,
   type CheckoutOrder, type CheckoutProfile, type ReadingKey, type ReleaseOrder, type ReleaseSigner, type VerifiedArchiveFile,
@@ -88,7 +90,7 @@ function DownloadArea({ download, filename }: { download: VerifiedDownload; file
 }
 
 export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile; release: Release }) {
-  const { connected, provider, connecting, cancelWalletConnect } = useWallet();
+  const { connected, provider, connecting, cancelWalletConnect, disconnect } = useWallet();
   const account = connected?.ethAddress.toLowerCase();
   const chain = connected?.chainId;
   const scope = account && chain === profile.chainId
@@ -116,6 +118,7 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
   const contextGeneration = useRef(0);
   const interaction = useRef(0);
   const liveRequest = useRef("");
+  const walletLookup = useRef<AbortController | null>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const keyId = useId();
   const transactionId = useId();
@@ -175,6 +178,7 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
     }
     return () => {
       contextGeneration.current++;
+      walletLookup.current?.abort();
       confirm.current?.(false);
       if (downloadUrl.current) URL.revokeObjectURL(downloadUrl.current);
       downloadUrl.current = "";
@@ -185,6 +189,7 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
   function changeOpen(next: boolean) {
     if (!next) {
       interaction.current++;
+      walletLookup.current?.abort();
       confirm.current?.(false);
       if (chooseWallet) cancelWalletConnect();
       setChooseWallet(false);
@@ -304,9 +309,13 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
   function runWithWallet(identityForAction: ReadingKey | null, action: Action | "lookup", { replace = false } = {}) {
     if (!scope || !provider || !account || (action !== "lookup" && !identityForAction)) return;
     return run(async (id, checkInteraction) => {
+      const mobile = connected?.id === WALLETCONNECT_ID;
+      const lookup = mobile && action === "lookup" ? new AbortController() : null;
+      walletLookup.current = lookup;
       let walletChanged = false;
       const onChange = () => {
         walletChanged = true;
+        lookup?.abort();
         confirm.current?.(false);
       };
       const check = () => {
@@ -316,15 +325,49 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
       const unsubscribe = ["accountsChanged", "chainChanged", "disconnect"]
         .map((event) => listenWalletEvent(provider, event, onChange));
       try {
+        const requireSigningSession = () => {
+          if (mobile && !walletConnectCanSign(provider, profile.chainId, account)) {
+            throw new ReleaseIssue("WALLETCONNECT-SESSION", "当前 WalletConnect 会话未授权此账户在链 1439 签名。请重新连接原钱包。");
+          }
+        };
+        requireSigningSession();
         const wallet = await releaseStep("WALLET-CONNECT", () => connectedReleaseSigner(profile, provider, account, check));
+        const signMessage = wallet.signMessage;
+        wallet.signMessage = async ({ message }) => {
+          check();
+          requireSigningSession();
+          if (!lookup) return signMessage({ message });
+          lookup.signal.throwIfAborted();
+          setStatus("正在通过 WalletConnect 发送订单查询签名请求…");
+          const stop = onWalletConnectSignatureSent(provider, profile.chainId, stringToHex(message), account, () => {
+            if (!lookup.signal.aborted) setStatus("等待手机钱包响应。请打开钱包应用，用原账户确认订单查询签名。");
+          });
+          const signal = AbortSignal.any([lookup.signal, AbortSignal.timeout(60_000)]);
+          let abort: () => void = () => {};
+          try {
+            const signature = await Promise.race([
+              new Promise<never>((_, reject) => {
+                abort = () => reject(new ReleaseIssue("WALLETCONNECT-LOOKUP-TIMEOUT",
+                  "未收到查单签名。请检查手机钱包中的待处理请求，或重新连接原钱包后再查一次。"));
+                signal.addEventListener("abort", abort, { once: true });
+              }),
+              signMessage({ message }),
+            ]);
+            check();
+            setStatus("已收到签名，正在查询原订单…");
+            return signature;
+          } finally {
+            signal.removeEventListener("abort", abort);
+            stop();
+          }
+        };
         const usedKey = identityForAction ?? await encryptionIdentity();
         check();
         const flow = createReleaseCheckout({
           profile, release, identity: usedKey, requestId: id,
           setStatus: (message) => {
             check();
-            setStatus(action === "lookup" && connected?.id === "walletconnect"
-              ? "请在手机钱包中批准订单查询签名，查询完成后会显示下一步。" : message);
+            setStatus(lookup ? "正在获取订单查询的签名挑战…" : message);
           },
           showOrder: (value) => rememberOrder(value, usedKey, replace && Boolean(value.grantId), check),
           proofBase: new URL("/suite-v5-release/proof/", location.origin),
@@ -379,12 +422,22 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
           await action(flow, wallet, check);
         }
       } finally {
+        walletLookup.current = null;
         unsubscribe.forEach((remove) => remove());
       }
     });
   }
 
   function choosePaymentWallet() { setChooseWallet(true); }
+
+  function reconnectPaymentWallet() {
+    interaction.current++;
+    walletLookup.current?.abort();
+    setStatus("");
+    setIssue(null);
+    disconnect();
+    choosePaymentWallet();
+  }
 
   function read() {
     clearDownload();
@@ -435,6 +488,8 @@ export function SuiteV5Checkout({ profile, release }: { profile: CheckoutProfile
                 <div className="suite-v5-wallet-summary">
                   <WalletCards size={18} aria-hidden /><span>{walletLabel}</span>
                   {chain !== profile.chainId && <span className="text-muted-foreground">网络不匹配</span>}
+                  {connected.id === WALLETCONNECT_ID && <Button variant="ghost" size="sm"
+                    className="ms-auto" disabled={busy && !walletLookup.current} onClick={reconnectPaymentWallet}>重新连接钱包</Button>}
                 </div>
               ) : (
                 <Button variant="outline" className="suite-v5-wallet-summary" onClick={choosePaymentWallet} disabled={busy || connecting}>

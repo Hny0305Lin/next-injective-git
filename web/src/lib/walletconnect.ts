@@ -70,6 +70,36 @@ function expirePending(provider: EthereumProvider) {
   return provider.signer.cleanupPendingPairings({ deletePairings: true }).catch(() => undefined);
 }
 
+export function walletConnectCanSign(provider: Eip1193, chainId: number, address?: string): boolean {
+  const { session } = provider as EthereumProvider;
+  if (!session || session.expiry <= Date.now() / 1000) return false;
+  const chain = `eip155:${chainId}:`;
+  return Object.values(session.namespaces).some(({ accounts, methods }) =>
+    methods.includes("personal_sign") && accounts.some((account) =>
+      address ? account.toLowerCase() === chain + address.toLowerCase() : account.startsWith(chain)));
+}
+
+export function onWalletConnectSignatureSent(
+  provider: Eip1193, chainId: number, messageHex: string, address: string, onSent: () => void,
+): () => void {
+  const { signer, session } = provider as EthereumProvider;
+  const client = signer.client;
+  const listener = (event: { topic: string; chainId: string; request: { method: string; params?: unknown[] } }) => {
+    if (event.topic === session?.topic && event.chainId === `eip155:${chainId}` &&
+        event.request.method === "personal_sign" && event.request.params?.[0] === messageHex &&
+        String(event.request.params?.[1]).toLowerCase() === address.toLowerCase()) onSent();
+  };
+  client.on("session_request_sent", listener);
+  return () => client.off("session_request_sent", listener);
+}
+
+function retireProvider(current: ProviderEntry) {
+  if (entry === current) entry = null;
+  if (current.prefix === storedPrefix()) {
+    try { localStorage.removeItem(sessionPrefixKey); } catch { /* Storage may be blocked. */ }
+  }
+}
+
 export function connectWalletConnect(onUri: (uri: string) => void): Promise<EthereumProvider> {
   if (pairing) return pairing;
   let current: ProviderEntry | undefined;
@@ -94,10 +124,7 @@ export function connectWalletConnect(onUri: (uri: string) => void): Promise<Ethe
     if (connecting && provider) {
       // A settling approval can still mutate its EthereumProvider. Retire that
       // instance and storage namespace before allowing the next proposal.
-      if (entry === current) entry = null;
-      if (current?.prefix === storedPrefix()) {
-        try { localStorage.removeItem(sessionPrefixKey); } catch { /* A new prefix will be used in this tab. */ }
-      }
+      if (current) retireProvider(current);
       void expirePending(provider);
     }
   };
@@ -109,6 +136,14 @@ export function connectWalletConnect(onUri: (uri: string) => void): Promise<Ethe
     current = getProvider(storedPrefix() ?? crypto.randomUUID());
     provider = await current.provider;
     if (cancelled) throw new WalletConnectPairingCancelledError();
+    const chainId = loadConfig().evmChainId;
+    if (provider.session && !walletConnectCanSign(provider, chainId)) {
+      await disconnectWalletConnect(provider);
+      if (cancelled) throw new WalletConnectPairingCancelledError();
+      current = getProvider(crypto.randomUUID());
+      provider = await current.provider;
+      if (cancelled) throw new WalletConnectPairingCancelledError();
+    }
     if (!provider.session) {
       connecting = true;
       provider.on("display_uri", displayUri);
@@ -129,7 +164,10 @@ export function connectWalletConnect(onUri: (uri: string) => void): Promise<Ethe
       }
     }
     if (cancelled) throw new WalletConnectPairingCancelledError();
-    if (!provider.session) throw new Error("WalletConnect did not create a session");
+    if (!walletConnectCanSign(provider, chainId)) {
+      void disconnectWalletConnect(provider);
+      throw new Error("WalletConnect did not authorize signing on the configured chain");
+    }
     rememberPrefix(current.prefix);
     return provider;
   })();
@@ -147,7 +185,13 @@ export async function restoreWalletConnect(): Promise<EthereumProvider | null> {
   if (!walletConnectConfigured() || activeCancel) return null;
   if (disconnecting) await disconnecting;
   // The empty prefix restores a session saved by versions before prefix tracking.
-  const provider = await getProvider(storedPrefix() ?? "").provider;
+  const current = getProvider(storedPrefix() ?? "");
+  const provider = await current.provider;
+  if (activeCancel || entry !== current) return null;
+  if (provider.session && !walletConnectCanSign(provider, loadConfig().evmChainId)) {
+    void disconnectWalletConnect(provider);
+    return null;
+  }
   return provider.session && provider.accounts.length > 0 ? provider : null;
 }
 
@@ -157,9 +201,16 @@ export function cancelWalletConnectPairing(): void {
 
 export async function disconnectWalletConnect(provider: Eip1193): Promise<void> {
   const candidate = provider as EthereumProvider;
-  if (disconnecting) return disconnecting;
+  const current = entry;
+  const previous = disconnecting;
   const settled = (async () => {
-    if (candidate.session) await candidate.disconnect();
+    if (previous) await previous;
+    if (current && await current.provider === candidate && entry === current) retireProvider(current);
+    try {
+      if (candidate.session) await candidate.disconnect();
+    } finally {
+      await candidate.signer.client.core.relayer.transportClose();
+    }
   })().catch(() => undefined);
   disconnecting = settled;
   try {

@@ -545,25 +545,37 @@ async function mockWalletConnectSdk(page: Page) {
   await page.route("**/fixture-walletconnect-sdk.js", route => route.fulfill({
     contentType: "text/javascript",
     body: [
-      "const fixture = window.fixtureWalletConnect = { attempts: [], disconnects: [], cleanups: [], expired: [], providers: [] };",
+      "const fixture = window.fixtureWalletConnect = { attempts: [], disconnects: [], cleanups: [], expired: [], providers: [], signatures: [] };",
       "const buyer = " + JSON.stringify(buyer) + ";",
+      "function session(topic, address, methods = ['personal_sign', 'eth_sendTransaction']) {",
+      "  return { topic, expiry: Math.floor(Date.now() / 1000) + 3600, namespaces: { eip155: {accounts: ['eip155:1439:' + address], methods} } };",
+      "}",
       "export default class Provider {",
       "  static async init({ customStoragePrefix }) {",
-      "    const provider = new Provider(customStoragePrefix); fixture.providers.push(provider); return provider;",
+      "    const provider = new Provider(customStoragePrefix); fixture.providers.push(provider);",
+      "    const restored = window.fixtureRestoredWalletConnect;",
+      "    if (restored?.prefix === customStoragePrefix) {",
+      "      provider.accounts = [buyer]; provider.session = session('restored', buyer, restored.methods);",
+      "    }",
+      "    return provider;",
       "  }",
       "  constructor(prefix) {",
       "    this.prefix = prefix; this.accounts = []; this.events = new Map(); this.isWalletConnect = true;",
       "    this.signer = {",
-      "      client: { proposal: { getAll: () => this.pending ? [{ id: this.pending }] : [] },",
+      "      client: { on: this.on.bind(this), off: this.off.bind(this), proposal: { getAll: () => this.pending ? [{ id: this.pending }] : [] },",
       "        core: { expirer: { set: id => fixture.expired.push(id) }, relayer: { transportClose: async () => {} } } },",
       "      cleanupPendingPairings: async () => { fixture.cleanups.push(prefix); },",
       "    };",
       "  }",
       "  on(event, fn) { if (!this.events.has(event)) this.events.set(event, new Set()); this.events.get(event).add(fn); }",
       "  off(event, fn) { this.events.get(event)?.delete(fn); }",
-      "  async request({ method }) {",
+      "  async request({ method, params }) {",
       "    if (method === 'eth_chainId') return 1439;",
       "    if (method === 'eth_accounts') return this.accounts;",
+      "    if (method === 'personal_sign') return new Promise(resolve => {",
+      "      const received = { topic: this.session?.topic, chainId: 'eip155:1439', request: { method, params } };",
+      "      fixture.signatures.push({ sent: () => this.events.get('session_request_sent')?.forEach(fn => fn(received)), approve: () => resolve('0x1234') });",
+      "    });",
       "    throw new Error(method);",
       "  }",
       "  async connect() {",
@@ -572,7 +584,7 @@ async function mockWalletConnectSdk(page: Page) {
       "    await new Promise((resolve, reject) => {",
       "      const emit = uri => listeners.forEach(fn => fn(uri));",
       "      fixture.attempts.push({ prefix: this.prefix, emit,",
-      "        approve: (address = buyer) => { this.pending = 0; this.accounts = [address]; this.session = { topic: 'session-' + id }; resolve(); },",
+      "        approve: (address = buyer) => { this.pending = 0; this.accounts = [address]; this.session = session('session-' + id, address); resolve(); },",
       "        reject: () => { this.pending = 0; reject(new Error('fixture denied the request')); } });",
       "      emit('wc:fixture-' + id);",
       "    });",
@@ -584,6 +596,69 @@ async function mockWalletConnectSdk(page: Page) {
     ].join("\n"),
   }));
 }
+
+test("WalletConnect replaces a saved session that lacks signing permission", async ({ page }) => {
+  const release = publication();
+  await page.addInitScript(() => {
+    localStorage.setItem("igit-wallet-provider", "walletconnect");
+    Object.assign(window, { fixtureRestoredWalletConnect: { prefix: "", methods: ["eth_sendTransaction"] } });
+  });
+  await mockRepository(page, () => release);
+  await mockWalletConnectSdk(page);
+  const dialog = await openCheckout(page);
+  await expect.poll(() => page.evaluate(() => (window as any).fixtureWalletConnect?.disconnects)).toEqual(["restored"]);
+  await dialog.getByRole("button", { name: "连接钱包", exact: true }).click();
+  await dialog.getByRole("button", { name: "Scan with WalletConnect" }).click();
+  await expect(dialog.getByRole("img", { name: "WalletConnect pairing QR code" })).toBeVisible();
+  await page.evaluate(() => (window as any).fixtureWalletConnect.attempts[0].approve());
+  await expect(dialog.getByText(/WalletConnect · 0x000000…0003/)).toBeVisible();
+});
+
+test("WalletConnect lookup can reconnect without submitting an abandoned signature or creating an order", async ({ page }) => {
+  const release = publication();
+  await page.addInitScript(() => {
+    localStorage.setItem("igit-wallet-provider", "walletconnect");
+    Object.assign(window, { fixtureRestoredWalletConnect: { prefix: "" } });
+  });
+  await mockRepository(page, () => release);
+  await mockWalletConnectSdk(page);
+  const { requests } = await mockOrders(page, () => release);
+  const dialog = await openCheckout(page);
+  await expect(dialog.getByText(/WalletConnect · 0x000000…0003/)).toBeVisible();
+  await dialog.getByRole("button", { name: "生成读取密钥" }).click();
+  await dialog.getByRole("button", { name: "在此浏览器保存读取密钥" }).click();
+  await expect(dialog.getByText("密钥已保存在此浏览器")).toBeVisible();
+  const lookup = dialog.getByRole("button", { name: "签名查询原订单" });
+  await dialog.getByRole("button", { name: "订单详情与恢复" }).click();
+  await lookup.click();
+  await expect(dialog.getByText("正在通过 WalletConnect 发送订单查询签名请求…")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as any).fixtureWalletConnect.signatures.length)).toBe(1);
+  await page.evaluate(() => (window as any).fixtureWalletConnect.signatures[0].sent());
+  await expect(dialog.getByText(/等待手机钱包响应/)).toBeVisible();
+  await dialog.getByRole("button", { name: "重新连接钱包" }).click();
+  await dialog.getByRole("button", { name: "Scan with WalletConnect" }).click();
+  await expect(dialog.getByRole("img", { name: "WalletConnect pairing QR code" })).toBeVisible();
+  await page.evaluate(() => (window as any).fixtureWalletConnect.attempts[0].approve());
+  await expect(dialog.getByText("密钥已保存在此浏览器")).toBeVisible();
+
+  await dialog.getByRole("button", { name: "订单详情与恢复" }).click();
+  await lookup.click();
+  await expect.poll(() => page.evaluate(() => (window as any).fixtureWalletConnect.signatures.length)).toBe(2);
+  await page.evaluate(() => {
+    const { signatures } = (window as any).fixtureWalletConnect;
+    signatures[0].sent();
+    signatures[0].approve();
+  });
+  await expect(dialog.getByText("正在通过 WalletConnect 发送订单查询签名请求…")).toBeVisible();
+  await page.evaluate(() => {
+    const signature = (window as any).fixtureWalletConnect.signatures[1];
+    signature.sent();
+    signature.approve();
+  });
+  await expect(dialog.getByText("当前钱包没有此 Release 的订单，可以继续结账。")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "继续结账 · 0.1 WINJ" })).toBeVisible();
+  expect(requests).toEqual(["challenge", "challenge", "release-orders"]);
+});
 
 test("both WalletConnect entries cancel, immediately reopen, isolate late approvals and reuse valid sessions", async ({ page }) => {
   const release = publication();
