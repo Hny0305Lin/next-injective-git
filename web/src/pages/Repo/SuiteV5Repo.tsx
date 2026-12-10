@@ -10,6 +10,7 @@ import { toInjectiveAddress } from "../../lib/address";
 import { formatError } from "../../lib/errors";
 import { SuiteV5Checkout, type VerifiedReleaseArchive } from "./SuiteV5Checkout";
 import { SuiteV5Code } from "./SuiteV5Code";
+import { SuiteV5SampleReceiptButton } from "./SuiteV5Receipt";
 import { cypherosReleaseNotes } from "./cypheros-release-notes";
 import type { CheckoutProfile } from "../../../../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-checkout.mjs";
 import { fixedReleaseMessage, releaseRepositoryBinding, type ReleaseRepositoryBinding } from "../../../../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-publication.mjs";
@@ -221,6 +222,7 @@ export default function SuiteV5Repo({ owner, repo }: { owner: string; repo: stri
   const siteNotes = catalog?.resource === cypherosReleaseNotes.resource ? cypherosReleaseNotes.markdown : "";
   const notes = description.trim() && !legacyDemoDescription.test(description.trim()) ? description : siteNotes;
   const repoOwner = toInjectiveAddress(repository.owner);
+  const isDemo = repoOwner === "inj1fg4lgnxm4phpc4hd2nedgm59h5nf9hyxkplmd0" && repository.name === "demo-suitev5";
 
   const renderPage = (actions: ReactNode, archive: VerifiedReleaseArchive | null, paid: boolean) => {
     return (
@@ -233,7 +235,10 @@ export default function SuiteV5Repo({ owner, repo }: { owner: string; repo: stri
                 Fixed Release · 0.1 WINJ
               </span>
             )}
-            <div className="suite-v5-purchase-action">{actions}</div>
+            <div className="suite-v5-purchase-action">
+              {isDemo && !paid && <SuiteV5SampleReceiptButton amount={release.catalog.amount} explorer={profile.evmExplorer} />}
+              {actions}
+            </div>
           </div>
         )}
         {archive && <SuiteV5GitView tab={tab} cfg={cfg} explorer={profile.evmExplorer} repository={repository} archive={archive} />}
@@ -294,7 +299,7 @@ export default function SuiteV5Repo({ owner, repo }: { owner: string; repo: stri
       {repository.frozen && <p className="suite-v5-notice" role="status">The repository is frozen. Existing Releases remain available.</p>}
       {release && catalog ? (
         <SuiteV5Checkout key={JSON.stringify([release.profile.directory, catalog.resource, catalog.digest])}
-          profile={release.profile} release={catalog} evmExplorer={profile.evmExplorer} renderPage={renderPage} />
+          profile={release.profile} release={catalog} evmExplorer={profile.evmExplorer} evmRpc={cfg.evmRpc} renderPage={renderPage} />
       ) : renderPage(null, null, false)}
     </div>
   );

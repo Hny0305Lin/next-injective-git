@@ -17,11 +17,12 @@ export interface ReadingKey {
 
 export interface ReleaseOrder {
   id: string;
+  createdAt?: number;
   status?: 'pending' | 'submitted' | 'confirmed' | 'reverted' | 'rejected' | 'settled';
   transaction?: string;
   paymentCode?: string;
   paymentReceipt?: { block?: string; finalizedBlock?: string; finalized?: boolean };
-  receipt?: { transaction: string; block: string };
+  receipt?: { transaction: string; block: string; blockHash?: string };
   grantId?: string;
   keyMatches?: boolean;
 }

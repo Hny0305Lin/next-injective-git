@@ -20358,6 +20358,9 @@ var Orders = class {
     if (paidRelease) {
       this.db.exec(`PRAGMA journal_mode = WAL;
         CREATE TABLE IF NOT EXISTS release_health (id INTEGER PRIMARY KEY CHECK (id = 1), checked_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS release_order_times (
+          orderId TEXT PRIMARY KEY REFERENCES orders(id), createdAt INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS release_payments (
           orderId TEXT PRIMARY KEY REFERENCES orders(id), transactionHash TEXT NOT NULL UNIQUE,
           status TEXT NOT NULL, code TEXT, receipt TEXT, updatedAt INTEGER NOT NULL
@@ -20438,6 +20441,11 @@ var Orders = class {
       }
       const order2 = this.insert(this.orderFields(buyer, resource));
       this.db.prepare("INSERT INTO profile_order_keys (orderId, publicKey, proof) VALUES (?, ?, ?)").run(order2.id, reader.publicKey, JSON.stringify(reader.proof));
+      if (this.paidRelease) {
+        const createdAt = Date.now();
+        this.db.prepare("INSERT INTO release_order_times VALUES (?, ?)").run(order2.id, createdAt);
+        return { ...order2, ...details, ...reader, createdAt };
+      }
       return { ...order2, ...details, ...reader };
     });
   }
@@ -20518,13 +20526,19 @@ var Orders = class {
     return { ...order2, proof: JSON.parse(order2.proof) };
   }
   settledReleaseGrant(orderId, expectedTransaction) {
-    const settled = this.db.prepare("SELECT grantId, evidence FROM redemptions WHERE orderId = ?").get(orderId);
+    const settled = this.db.prepare(
+      "SELECT grantId, evidence, createdAt FROM redemptions LEFT JOIN release_order_times USING (orderId) WHERE orderId = ?"
+    ).get(orderId);
     if (!settled) return;
     const { transaction, block, blockHash } = JSON.parse(settled.evidence).receipt;
     if (expectedTransaction !== void 0 && transaction !== expectedTransaction) {
       throw Object.assign(new Error("Order already settled"), { code: "ORDER_ALREADY_SETTLED", status: 409 });
     }
-    return { grantId: settled.grantId, receipt: { transaction, block, blockHash } };
+    return {
+      grantId: settled.grantId,
+      receipt: { transaction, block, blockHash },
+      ...settled.createdAt === null ? {} : { createdAt: settled.createdAt }
+    };
   }
   releasePaymentState(orderId) {
     const settled = this.settledReleaseGrant(orderId);

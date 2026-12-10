@@ -321,14 +321,14 @@ export function createReleaseCheckout({
       await verifyPayment(wallet, { id, buyer: wallet.address.toLowerCase(), resource: release.resource, digest: release.digest }, transaction, check);
     }
     setStatus('请签名确认更换此订单的读取密钥。');
-    const { orderId, grantId, receipt } = await releaseStep('ORDER-SERVICE', () => authorize(profile, {
+    const { orderId, grantId, receipt, createdAt } = await releaseStep('ORDER-SERVICE', () => authorize(profile, {
       ...wallet,
       signMessage: request => releaseStep('ORDER-SIGN', () => wallet.signMessage(request)),
     }, identity, release.resource, 'release-recover/' + id, { requestId: activeRequestId }));
     await wallet.verifyAccount();
     check();
     if (orderId !== id || !grantId) throw new Error('授权服务返回的订单与换钥请求不匹配');
-    await showOrder({ id, status: 'settled', grantId, receipt, buyer: wallet.address.toLowerCase() });
+    await showOrder({ id, status: 'settled', grantId, receipt, createdAt, buyer: wallet.address.toLowerCase() });
   }
   return {
     checkout, findOrder, readRelease, listOrders,

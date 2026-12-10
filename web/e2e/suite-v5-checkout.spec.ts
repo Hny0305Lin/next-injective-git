@@ -414,6 +414,31 @@ test("rejects an explicit unapproved Suite v5 directory", async ({ page }) => {
   await expect(page.getByRole("alert").filter({ hasText: "This Suite v5 Directory is not enabled for Injective Testnet." })).toBeVisible();
 });
 
+test("prints a labeled sample invoice from the locked Suite v5 demo", async ({ page }) => {
+  const release = publication();
+  await mockRepository(page, () => release);
+  await page.goto(repositoryUrl);
+  const locked = page.getByRole("heading", { name: "Release locked" });
+  await expect(locked).toBeVisible();
+  await page.getByRole("button", { name: "打印小票（样票）", exact: true }).click();
+
+  const sample = page.getByRole("dialog", { name: "打印小票（样票）" });
+  await expect(sample.getByText("Sample invoice · Sample file list")).toBeVisible();
+  await expect(sample.getByText("Sample order", { exact: true })).toBeVisible();
+  await expect(sample.getByText("0.10074 INJ", { exact: true })).toBeVisible();
+  await sample.getByRole("combobox", { name: "纸张", exact: true }).selectOption("a4");
+  const exported = page.waitForEvent("download");
+  await sample.getByRole("button", { name: "下载 PDF" }).click();
+  const pdf = await exported;
+  expect(pdf.suggestedFilename()).toBe("igit-receipt-sample.pdf");
+  const content = (await readFile((await pdf.path())!)).toString("latin1");
+  expect(content).toContain("/MediaBox [0 0 595.275");
+  expect(content.split("/Type /Page\n")).toHaveLength(2);
+
+  await sample.getByRole("button", { name: "关闭小票预览" }).click();
+  await expect(locked).toBeVisible();
+});
+
 test("shows scoped release notes with copyable code and omits the locked file details", async ({ page, context }) => {
   let release = publication();
   release.catalog.title = "Suite v5 demo fixed release";
@@ -520,8 +545,48 @@ test("purchases once, verifies the downloaded tar, and reads through reload and 
   await expect(downloadLink(dialog)).toHaveCSS("border-top-width", "1px");
   await expect(downloadLink(dialog)).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
   const printReceipt = dialog.getByRole("button", { name: "打印小票", exact: true });
-  await expect(printReceipt).toBeVisible();
-  await expect(printReceipt).toBeDisabled();
+  const receiptRpc = "https://k8s.testnet.json-rpc.injective.network/**";
+  const paymentBlockHash = "0x" + "e".repeat(64);
+  await page.route(receiptRpc, async route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const { method, id } = route.request().postDataJSON();
+    const result = method === "eth_getTransactionReceipt" ? {
+      transactionHash: originalTransaction, status: "0x1", blockNumber: "0x100", blockHash: paymentBlockHash,
+      gasUsed: toHex(4596001), effectiveGasPrice: toHex(160000000), logs: [],
+    } : method === "eth_getBlockByHash" ? { hash: paymentBlockHash, number: "0x100", timestamp: "0x6a000000" } : null;
+    if (!result) return route.fallback();
+    return route.fulfill({ headers: apiHeaders, json: { jsonrpc: "2.0", id, result } });
+  });
+  await printReceipt.click();
+  const receiptPreview = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "打印小票" }) });
+  const paper = receiptPreview.getByRole("combobox", { name: "纸张", exact: true });
+  await paper.selectOption("30");
+  await expect(receiptPreview.getByText("0.00074 INJ", { exact: true })).toBeVisible();
+  await expect(receiptPreview.getByText("0.10074 INJ", { exact: true })).toBeVisible();
+  await expect(receiptPreview.getByText("1 WINJ = 1 INJ", { exact: true })).toBeVisible();
+  await expect(receiptPreview.getByRole("heading", { name: "Injective CypherOS Invoice" })).toHaveCSS("text-align", "center");
+  await expect(receiptPreview.getByText("Website: igit.xyz", { exact: true })).toHaveCSS("text-align", "right");
+  await expect(receiptPreview.getByText("Paid at", { exact: true })).toBeVisible();
+  await expect(receiptPreview.getByText("2026-05-10 03:48:16 UTC+0", { exact: true })).toBeVisible();
+  await expect(receiptPreview.getByRole("link", { name: "#256", exact: true })).toHaveAttribute("href", explorer + "/block/256");
+  await expect(receiptPreview.getByText("Finalized block", { exact: true })).toHaveCount(0);
+  await expect(receiptPreview.getByRole("link", { name: /Scan transaction/ })).toHaveAttribute("href", explorer + "/tx/" + originalTransaction);
+  await expect(receiptPreview.getByRole("article")).toHaveCSS("font-family", /JetBrains Mono Variable/);
+  await expect(receiptPreview.getByText(files[0].path, { exact: true })).toBeVisible();
+  const exportPdf = receiptPreview.getByRole("button", { name: "下载 PDF" });
+  for (const [format, mediaBox] of [["30", "/MediaBox [0 0 85.039"], ["a4", "/MediaBox [0 0 595.275"]]) {
+    await paper.selectOption(format);
+    const exported = page.waitForEvent("download");
+    await exportPdf.click();
+    const pdf = await exported;
+    expect(pdf.suggestedFilename()).toBe(`igit-receipt-${orderId}.pdf`);
+    const content = (await readFile((await pdf.path())!)).toString("latin1");
+    expect(content).toContain("%PDF-");
+    expect(content).toContain(mediaBox);
+    expect(content).toContain(explorer + "/tx/" + originalTransaction);
+  }
+  await receiptPreview.getByRole("button", { name: "关闭小票预览" }).click();
+  await expect(receiptPreview).toBeHidden();
   await recovery(dialog).click();
   const orderTable = dialog.getByRole("table", { name: "订单信息" });
   await expect(orderTable.getByRole("row", { name: "订单号 " + orderId })).toBeVisible();

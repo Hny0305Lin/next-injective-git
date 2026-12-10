@@ -357,6 +357,8 @@ test('fixed Release order, buyer-signed CypherOS verification, envelope delivery
   try {
     grant = await (await browserGrant).json();
     assert.ok(grant.grantId);
+    assert.ok(Number.isSafeInteger(order.createdAt));
+    assert.equal(grant.createdAt, order.createdAt);
     assert.deepEqual(grant.receipt, { transaction, block: '100', blockHash });
   } catch (error) {
     throw new Error(await page.locator('#status').textContent(), { cause: error });

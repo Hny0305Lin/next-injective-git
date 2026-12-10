@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, CloudDownload, KeyRound, Printer, WalletCards } from "lucide-react";
+import { ChevronDown, CloudDownload, KeyRound, WalletCards } from "lucide-react";
 import { stringToHex } from "viem";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -24,6 +24,7 @@ import {
 } from "../../../../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-checkout.mjs";
 import { ReleaseIssue, releaseStep } from "../../../../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-errors.mjs";
 import { connectedReleaseSigner } from "../../../../contracts/evm-v5-cypheros/web/experiments/suite-v5/wallet-browser.mjs";
+import { archiveFileFormat, SuiteV5ReceiptButton } from "./SuiteV5Receipt";
 
 type Release = Parameters<typeof createReleaseCheckout>[0]["release"];
 type Checkout = ReturnType<typeof createReleaseCheckout>;
@@ -67,12 +68,12 @@ function ReleaseDownloadLink({ download, filename, primary = false }: {
   );
 }
 
-function DownloadArea({ download, filename }: { download: VerifiedDownload; filename: string }) {
+function DownloadArea({ download, filename, receipt }: { download: VerifiedDownload; filename: string; receipt: ReactNode }) {
   return (
     <section aria-label="已验证的 Release 下载" className="suite-v5-checkout-section">
       <div className="flex flex-wrap items-center gap-2">
         <ReleaseDownloadLink download={download} filename={filename} />
-        <Button variant="outline" size="lg" disabled><Printer aria-hidden /> 打印小票</Button>
+        {receipt}
       </div>
       <CheckoutDetailsTable title="归档详情" titleClassName="sr-only">
         <CheckoutDetailsRow label="归档文件名">{filename}</CheckoutDetailsRow>
@@ -95,7 +96,7 @@ function DownloadArea({ download, filename }: { download: VerifiedDownload; file
               {download.files.map((file) => (
                 <TableRow key={file.path}>
                   <TableCell>{file.path}</TableCell>
-                  <TableCell>{/[^.]\.([^.]+)$/.exec(file.path.split("/").at(-1) ?? "")?.[1]?.toUpperCase() ?? "无扩展名"}</TableCell>
+                  <TableCell>{archiveFileFormat(file.path) ?? "无扩展名"}</TableCell>
                   <TableCell>{file.size.toLocaleString()} 字节</TableCell>
                   <TableCell><code>{file.sha256}</code></TableCell>
                 </TableRow>
@@ -141,10 +142,11 @@ function ReceiptLink({ href, children }: { href: string; children: string }) {
   );
 }
 
-export function SuiteV5Checkout({ profile, release, evmExplorer, renderPage }: {
+export function SuiteV5Checkout({ profile, release, evmExplorer, evmRpc, renderPage }: {
   profile: CheckoutProfile;
   release: Release;
   evmExplorer: string;
+  evmRpc: string;
   renderPage: (actions: ReactNode, archive: VerifiedReleaseArchive | null, paid: boolean) => ReactNode;
 }) {
   const { connected, provider, connecting, cancelWalletConnect, disconnect } = useWallet();
@@ -596,7 +598,11 @@ export function SuiteV5Checkout({ profile, release, evmExplorer, renderPage }: {
               {storageIssue && <p className="suite-v5-help" role="status">{storageIssue}</p>}
               {status && <p className="m-0 text-sm" role="status">{status}</p>}
               {(busy || restoring) && !confirmation && <Progress value={null} aria-label="付款流程进行中" className="suite-v5-progress" />}
-              {download && <DownloadArea download={download} filename={release.filename} />}
+              {download && <DownloadArea download={download} filename={release.filename} receipt={
+                paid && order?.receipt && <SuiteV5ReceiptButton key={order.id} files={download.files}
+                  order={{ ...order, receipt: order.receipt }} amount={release.amount} rpc={evmRpc}
+                  chainId={profile.chainId} explorer={evmExplorer} />
+              } />}
 
               {confirmation ? (
                 <div className="grid gap-2">
