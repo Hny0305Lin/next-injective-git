@@ -245,7 +245,7 @@ async function mockOrders(page: Page, release: () => ReturnType<typeof publicati
         state.key = input.publicKey;
         return send({ orderId, ...grant });
       case "access": {
-        if (state.status !== "settled" || input.publicKey !== state.key) return send({}, 403);
+        if (state.status !== "settled" || input.publicKey !== state.key) return send({ code: "ACCESS_DENIED" }, 403);
         const { catalog, signature, envelope, manifestUrl, payloadUrl } = release();
         return send({ manifest: { ...catalog.manifest, url: manifestUrl }, signature: await signature,
           releaseBinding: catalog.binding, envelope: envelope(input.publicKey), payloadUrl });
@@ -457,20 +457,34 @@ test("imports an old backup and validates the original order with a signature", 
   await page.reload();
   await purchaseTrigger(page).click();
   await expect(dialog.getByRole("button", { name: "继续结账" })).toHaveCount(0);
-  await dialog.getByRole("button", { name: "签名查询订单后继续" }).click();
+  await expect(dialog.getByRole("button", { name: "签名查询订单后继续" })).toBeVisible();
+  await recovery(dialog).click();
+  const lookup = dialog.getByRole("button", { name: "签名查询原订单", exact: true });
+  const actions = dialog.getByRole("heading", { name: "恢复操作", exact: true });
+  await lookup.click();
+  await expect(actions).toBeHidden();
+  await expect(lookup).toBeHidden();
+  await expect(dialog.getByRole("button", { name: "生成恢复密钥", exact: true })).toBeHidden();
+  await expect(dialog.getByRole("button", { name: "导入备份", exact: true })).toBeHidden();
+  await expect(dialog.getByRole("table", { name: "订单信息" })).toBeVisible();
+  await expect(dialog.getByRole("table", { name: "链上回执" })).toBeVisible();
   await dialog.getByRole("button", { name: "重新读取" }).click();
   await expect(downloadLink(dialog)).toBeVisible();
   expect(requests).toEqual(["challenge", "release-orders", "challenge", "access"]);
+
+  await page.reload();
+  await readTrigger(page).click();
   await recovery(dialog).click();
+  await expect(actions).toBeHidden();
   await expect(dialog.getByRole("heading", { name: "读取密钥", exact: true })).toHaveCount(0);
   await expect(dialog.getByLabel("导入读取密钥")).toBeHidden();
-  const chooser = page.waitForEvent("filechooser");
-  await dialog.getByRole("button", { name: "导入备份" }).click();
-  await (await chooser).setFiles({
-    name: "igit-v5-reading-key.json", mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(await encryptionIdentity())),
-  });
-  await expect(dialog.getByText(/候选密钥会在授权恢复成功后替换/)).toBeVisible();
+
+  state.key = (await encryptionIdentity()).publicKey;
+  await dialog.getByRole("button", { name: "重新读取" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("ACCESS_DENIED");
+  await expect(actions).toBeVisible();
+  await expect(lookup).toBeEnabled();
+  await expect(dialog.getByLabel("导入读取密钥")).toBeVisible();
 });
 
 test.describe("mobile checkout", () => {
@@ -518,6 +532,14 @@ test.describe("mobile checkout", () => {
     await expect(close(dialog)).toBeInViewport();
     const activeKey = state.key;
     state.failRecovery = true;
+    const chooser = page.waitForEvent("filechooser");
+    await dialog.getByRole("button", { name: "导入备份" }).click();
+    await (await chooser).setFiles({
+      name: "igit-v5-reading-key.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(await encryptionIdentity())),
+    });
+    await expect(dialog.getByText(/候选密钥会/)).toBeVisible();
+    await dialog.getByRole("button", { name: "放弃候选密钥" }).click();
     await dialog.getByRole("button", { name: "生成恢复密钥" }).click();
     await expect(dialog.getByText(/候选密钥会/)).toBeVisible();
     await dialog.getByRole("button", { name: "签名查询原订单" }).click();

@@ -289,7 +289,7 @@ export function SuiteV5Checkout({ profile, release, evmExplorer }: { profile: Ch
       const failure = error instanceof ReleaseIssue ? error : null;
       if (failure && /READ|PAYMENT_(AMOUNT_MISMATCH|EVENT_MISMATCH|TRANSACTION_CONFLICT)/.test(failure.code)) {
         setRecovery(true);
-        if (failure.code.includes("READING_KEY_MISMATCH")) {
+        if (failure.code.includes("READING_KEY_MISMATCH") || failure.code === "RELEASE-READ-ACCESS_DENIED") {
           setNeedsLookup(true);
           if (identity?.publicKey === savedKey) {
             void setCheckoutKeyLookup(scope, savedKey, true).catch(() => undefined);
@@ -534,6 +534,7 @@ export function SuiteV5Checkout({ profile, release, evmExplorer }: { profile: Ch
   const manualHash = (originalHash || transaction).trim().toLowerCase();
   const needRecovery = !paid && (awaitingKey || needsLookup || (!order && orders.length > 0));
   const showKeyImport = Boolean(scope && !restoring && (!hasSavedKey || needRecovery || needsLookup || candidate));
+  const showRecoveryActions = !paid || order?.keyMatches !== true || needsLookup || Boolean(candidate);
   const lookupBeforeCheckout = needRecovery && needsLookup && orders.length === 0;
   const orderSummary = order || selected;
   const summaryStatus = orderSummary?.grantId ? "settled" : orderSummary?.status ?? "pending";
@@ -700,8 +701,8 @@ export function SuiteV5Checkout({ profile, release, evmExplorer }: { profile: Ch
                       </div>
                     )}
                   </section>
-                  <Separator />
-                  <section className="suite-v5-checkout-section">
+                  {showRecoveryActions && <Separator />}
+                  <section className="suite-v5-checkout-section" hidden={!showRecoveryActions}>
                     <h3>恢复操作</h3>
                     <div className="flex flex-wrap gap-2">
                       <Button variant="outline" disabled={!scope || busy || restoring} onClick={() => void runWithWallet(key, "lookup")}>签名查询原订单</Button>
