@@ -1,18 +1,14 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { AwsClient } from "aws4fetch";
 import { deriveSuiteV5ObjectProxyKey } from "../server/suite-v5-state.mjs";
 import { proofFiles } from "../../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-proof-artifacts.mjs";
 import serviceHandler from "./index.mjs";
 
-let objectStorage;
-let objectKey;
-let objectOrigin;
-let objectBucket;
-let objectPrefix;
+let objectRuntime;
 const proofArtifacts = new Map(Object.values(proofFiles).flat().map(([name, size, sha256]) => [name, { size, sha256 }]));
 
 function loadObjectRuntime() {
-  if (objectStorage && objectKey) return { objectStorage, objectKey };
+  if (objectRuntime) return objectRuntime;
   const configValue = process.env.IGIT_V5_SERVER_CONFIG_JSON;
   const stateKeyValue = process.env.IGIT_V5_STATE_ENCRYPTION_KEY;
   if (!configValue || !stateKeyValue) throw new Error("Suite v5 object storage is unavailable");
@@ -22,6 +18,7 @@ function loadObjectRuntime() {
     throw new Error("Suite v5 object storage configuration is invalid");
   }
   const keyBytes = Buffer.from(stateKeyValue, "base64");
+  let objectKey;
   try {
     objectKey = deriveSuiteV5ObjectProxyKey(keyBytes);
   } finally {
@@ -34,11 +31,31 @@ function loadObjectRuntime() {
       !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket ?? "") ||
       !/^acceptance\/fixed-release-[a-f0-9]{32}\/suite-v5$/.test(prefix ?? "") ||
       !accessKeyId || !secretAccessKey) throw new Error("Suite v5 object storage configuration is invalid");
-  objectOrigin = config.profile.objectOrigin;
-  objectBucket = bucket;
-  objectPrefix = prefix;
-  objectStorage = new AwsClient({ accessKeyId, secretAccessKey, service: "s3", region: "auto", retries: 0 });
-  return { objectStorage, objectKey, objectOrigin, objectBucket, objectPrefix };
+  const objectOrigin = config.profile.objectOrigin;
+  if (objectOrigin !== `https://${accountId}.r2.cloudflarestorage.com` || config.storage.origin !== objectOrigin) {
+    throw new Error("Suite v5 object storage origin is invalid");
+  }
+  objectRuntime = {
+    objectStorage: new AwsClient({ accessKeyId, secretAccessKey, service: "s3", region: "auto", retries: 0 }),
+    objectKey, objectOrigin, objectBucket: bucket, objectPrefix: prefix,
+  };
+  return objectRuntime;
+}
+
+function failure(response, status, code, error, upstreamStatus) {
+  response.statusCode = status;
+  response.setHeader("Content-Type", "application/json; charset=utf-8");
+  response.setHeader("Cache-Control", "no-store");
+  response.setHeader("Referrer-Policy", "no-referrer");
+  response.setHeader("X-Content-Type-Options", "nosniff");
+  response.end(JSON.stringify({ code, error, stage: "release-object", requestId: response.requestId,
+    ...(upstreamStatus ? { upstreamStatus } : {}) }));
+}
+
+function upstreamFailure(response, upstream) {
+  const codes = { 403: "R2_FORBIDDEN", 404: "RELEASE_OBJECT_MISSING", 409: "R2_CONFLICT" };
+  return failure(response, upstream.status === 404 ? 404 : 502, codes[upstream.status] ?? "R2_UNAVAILABLE",
+    "Release object read failed. Retry the original order with the request ID.", upstream.status);
 }
 
 function requestPath(request, origin) {
@@ -48,13 +65,23 @@ function requestPath(request, origin) {
   return rewrittenPath;
 }
 
+function requestIdFromHeader(request) {
+  const value = request.headers?.['x-request-id'];
+  return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
+    ? value : randomUUID();
+}
+
+function allowRequestOrigin(request, response) {
+  const requestOrigin = request.headers.origin;
+  if (requestOrigin === 'https://www.igit.xyz') {
+    response.setHeader('Access-Control-Allow-Origin', requestOrigin);
+    response.setHeader('Access-Control-Expose-Headers', 'X-Request-ID');
+    response.setHeader('Vary', 'Origin');
+  }
+}
+
 function deny(response) {
-  response.statusCode = 403;
-  response.setHeader("Content-Type", "application/json; charset=utf-8");
-  response.setHeader("Cache-Control", "no-store");
-  response.setHeader("Referrer-Policy", "no-referrer");
-  response.setHeader("X-Content-Type-Options", "nosniff");
-  response.end(JSON.stringify({ error: "Invalid or expired object link" }));
+  return failure(response, 403, "OBJECT_LINK_DENIED", "Invalid origin or expired object link. Sign to read again.");
 }
 
 async function proxyObject(request, response, object, query) {
@@ -62,6 +89,7 @@ async function proxyObject(request, response, object, query) {
   const requestOrigin = request.headers.origin;
   if (request.headers.host !== new URL(configuredOrigin).host ||
       (requestOrigin && requestOrigin !== configuredOrigin)) return deny(response);
+  allowRequestOrigin(request, response);
   const expires = Number(query.get("expires"));
   const token = query.get("token") ?? "";
   const { objectStorage: storage, objectKey: key, objectOrigin: origin, objectBucket: bucket, objectPrefix: prefix } = loadObjectRuntime();
@@ -75,29 +103,24 @@ async function proxyObject(request, response, object, query) {
     method: "GET", redirect: "error", signal: AbortSignal.timeout(30_000),
   });
   if (!upstream.ok || !upstream.body) {
-    response.statusCode = 502;
-    response.setHeader("Cache-Control", "no-store");
-    response.end(JSON.stringify({ error: "Release object storage is unavailable" }));
-    return;
+    return upstreamFailure(response, upstream);
+  }
+  if (upstream.headers.get("content-type")?.split(";")[0] !== "application/octet-stream") {
+    await upstream.body.cancel();
+    return failure(response, 502, "OBJECT_CONTENT_TYPE", "Release object metadata is invalid.");
   }
   const contentLength = upstream.headers.get("content-length");
   const length = contentLength === null ? null : Number(contentLength);
   if (length !== null && Number.isFinite(length) && length > 32 * 1024 * 1024) {
     await upstream.body.cancel();
     response.statusCode = 413;
-    response.setHeader("Cache-Control", "no-store");
-    response.end(JSON.stringify({ error: "Release object exceeds its size limit" }));
-    return;
+    return failure(response, 413, "OBJECT_TOO_LARGE", "Release object exceeds its size limit.");
   }
   response.statusCode = 200;
   response.setHeader("Content-Type", "application/octet-stream");
   response.setHeader("Cache-Control", "no-store");
   response.setHeader("Referrer-Policy", "no-referrer");
   response.setHeader("X-Content-Type-Options", "nosniff");
-  if (requestOrigin) {
-    response.setHeader("Access-Control-Allow-Origin", configuredOrigin);
-    response.setHeader("Vary", "Origin");
-  }
   if (length !== null && Number.isSafeInteger(length) && length >= 0) response.setHeader("Content-Length", String(length));
   await new Promise((resolve, reject) => {
     const body = upstream.body;
@@ -133,6 +156,7 @@ async function proxyProof(request, response, name) {
   const requestOrigin = request.headers.origin;
   if (request.headers.host !== new URL(configuredOrigin).host ||
       (requestOrigin && requestOrigin !== configuredOrigin)) return deny(response);
+  allowRequestOrigin(request, response);
   const artifact = proofArtifacts.get(name);
   if (!artifact) {
     response.statusCode = 404;
@@ -146,18 +170,12 @@ async function proxyProof(request, response, name) {
     method: "GET", redirect: "error", signal: AbortSignal.timeout(30_000),
   });
   if (!upstream.ok || !upstream.body) {
-    response.statusCode = 502;
-    response.setHeader("Cache-Control", "no-store");
-    response.end(JSON.stringify({ error: "Release proof artifact is unavailable" }));
-    return;
+    return upstreamFailure(response, upstream);
   }
   const declaredLength = upstream.headers.get("content-length");
   if (declaredLength !== null && Number(declaredLength) !== artifact.size) {
     await upstream.body.cancel();
-    response.statusCode = 502;
-    response.setHeader("Cache-Control", "no-store");
-    response.end(JSON.stringify({ error: "Release proof artifact failed integrity verification" }));
-    return;
+    return failure(response, 502, "PROOF_INTEGRITY_FAILED", "Release proof artifact failed integrity verification.");
   }
   const reader = upstream.body.getReader();
   const chunks = [];
@@ -167,10 +185,7 @@ async function proxyProof(request, response, name) {
       size += item.value.byteLength;
       if (size > artifact.size) {
         await reader.cancel();
-        response.statusCode = 502;
-        response.setHeader("Cache-Control", "no-store");
-        response.end(JSON.stringify({ error: "Release proof artifact failed integrity verification" }));
-        return;
+        return failure(response, 502, "PROOF_INTEGRITY_FAILED", "Release proof artifact failed integrity verification.");
       }
       chunks.push(Buffer.from(item.value));
     }
@@ -179,10 +194,7 @@ async function proxyProof(request, response, name) {
   }
   const bytes = Buffer.concat(chunks, size);
   if (bytes.length !== artifact.size || createHash("sha256").update(bytes).digest("hex") !== artifact.sha256) {
-    response.statusCode = 502;
-    response.setHeader("Cache-Control", "no-store");
-    response.end(JSON.stringify({ error: "Release proof artifact failed integrity verification" }));
-    return;
+    return failure(response, 502, "PROOF_INTEGRITY_FAILED", "Release proof artifact failed integrity verification.");
   }
   response.statusCode = 200;
   response.setHeader("Content-Type", "application/octet-stream");
@@ -194,6 +206,8 @@ async function proxyProof(request, response, name) {
 }
 
 export default async function handler(request, response) {
+  response.requestId = requestIdFromHeader(request);
+  response.setHeader("X-Request-ID", response.requestId);
   try {
     const configuredOrigin = "https://www.igit.xyz";
     const incoming = new URL(request.url, configuredOrigin);
@@ -207,14 +221,14 @@ export default async function handler(request, response) {
       return await proxyObject(request, response, objectMatch[1], incoming.searchParams);
     }
     return await serviceHandler(request, response);
-  } catch {
+  } catch (error) {
     if (response.headersSent) {
       response.destroy();
       return;
     }
-    response.statusCode = 503;
-    response.setHeader("Content-Type", "application/json; charset=utf-8");
-    response.setHeader("Cache-Control", "no-store");
-    response.end(JSON.stringify({ error: "Suite v5 release service is unavailable." }));
+    const timedOut = ["TimeoutError", "AbortError"].includes(error.name);
+    const code = timedOut ? "R2_TIMEOUT" : "OBJECT_RUNTIME_UNAVAILABLE";
+    console.error("Suite v5 object request failed", { code, requestId: response.requestId });
+    return failure(response, timedOut ? 504 : 503, code, "Release object service is unavailable. Retry the original order.");
   }
 }

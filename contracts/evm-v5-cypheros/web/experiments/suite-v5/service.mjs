@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer as httpServer } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
@@ -58,6 +58,10 @@ class ChallengeStore {
 }
 
 function send(res, payload, status = 200, type = 'application/json') {
+  if (type === 'application/json' && status >= 400) {
+    payload = { ...payload, code: payload.code ?? (status === 403 ? 'ACCESS_DENIED' : status === 404 ? 'RELEASE_NOT_FOUND' : 'REQUEST_FAILED'),
+      stage: res.stage ?? 'authorization', requestId: res.requestId };
+  }
   res.writeHead(status, {
     'Content-Type': type, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff',
@@ -259,18 +263,19 @@ export async function start(directory, config, { web = true, demoWallets = false
     return { ok: Object.values(checks).every(Boolean), checks };
   }
 
-  const handle = async (req, res) => {
+  const handleRequest = async (req, res) => {
     const url = new URL(req.url, origin);
     const { pathname } = url;
     const requestOrigin = req.headers.origin;
     if (req.headers.host !== origin.host || (requestOrigin && requestOrigin !== origin.origin && requestOrigin !== webOrigin)) {
-      return send(res, { error: 'Invalid origin' }, 403);
+      return send(res, { code: 'ORIGIN_DENIED', error: 'Invalid origin' }, 403);
     }
     if (webOrigin) res.setHeader('Vary', 'Origin');
     if (requestOrigin) {
       res.setHeader('Access-Control-Allow-Origin', requestOrigin);
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Request-ID');
+      res.setHeader('Access-Control-Expose-Headers', 'X-Request-ID');
       res.setHeader('Access-Control-Max-Age', '600');
     }
     if (req.method === 'OPTIONS') {
@@ -320,7 +325,8 @@ export async function start(directory, config, { web = true, demoWallets = false
         if (paidRelease) return send(res, { error: 'Use the buyer-signed fixed Release settlement flow' }, 404);
         return send(res, await orders.redeemCypherOS(input.receipt, input.signature, undefined, input.fulfillment));
       }
-      if (pathname === '/api/settle-cypheros') {
+      if (pathname === '/api/settle-cypheros' || pathname === '/api/payment-submitted') {
+        res.stage = 'payment-verification';
         if (!paidRelease) return send(res, { error: 'Fixed Release payments are disabled' }, 404);
         const { orderId, transaction, signature } = input;
         if (typeof orderId !== 'string' || !releaseOrderID.test(orderId) ||
@@ -331,7 +337,20 @@ export async function start(directory, config, { web = true, demoWallets = false
             .toLowerCase() !== order.buyer) return send(res, { error: 'Settlement wallet signature is invalid' }, 403);
         const settled = orders.settledReleaseGrant(order.id, transaction);
         if (settled) return send(res, settled);
-        const attestation = await paymentVerifier(seller, { ...order, ...denomination(payment) }, transaction);
+        orders.recordReleasePayment(order.id, transaction, 'submitted');
+        if (pathname === '/api/payment-submitted') return send(res, orders.releasePaymentState(order.id));
+        let attestation;
+        try {
+          attestation = await paymentVerifier(seller, { ...order, ...denomination(payment) }, transaction);
+        } catch (error) {
+          const paymentStatus = error.code === 'PAYMENT_REVERTED' ? 'reverted' :
+            ['PAYMENT_AMOUNT_MISMATCH', 'PAYMENT_EVENT_MISMATCH'].includes(error.code) ? 'rejected' : 'pending';
+          orders.recordReleasePayment(order.id, transaction, paymentStatus,
+            error.code ?? 'PAYMENT_VERIFICATION_FAILED', error.receipt);
+          throw error;
+        }
+        orders.recordReleasePayment(order.id, transaction, 'confirmed', undefined, attestation.receipt);
+        res.stage = 'grant-issuance';
         const fulfillment = await wrapReleaseOrder(seller, order, { originalOrigin });
         await orders.redeemCypherOS(attestation.receipt, attestation.signature, undefined, fulfillment);
         return send(res, orders.settledReleaseGrant(order.id, transaction));
@@ -504,12 +523,19 @@ export async function start(directory, config, { web = true, demoWallets = false
     }
     return send(res, { error: 'Not found' }, 404);
   };
-  const server = listen ? httpServer((req, res) => {
-    handle(req, res).catch((error) => {
-      if (!res.headersSent) send(res, { error: error.message }, 400);
-      else res.destroy();
-    });
-  }) : null;
+  const handle = async (req, res) => {
+    res.requestId = req.requestId ?? randomUUID();
+    res.stage = 'authorization';
+    res.setHeader('X-Request-ID', res.requestId);
+    try {
+      return await handleRequest(req, res);
+    } catch (error) {
+      if (res.headersSent) return res.destroy();
+      return send(res, { code: error.code ?? 'REQUEST_FAILED', error: error.publicMessage ??
+        (error.code ? 'Payment verification could not complete. Continue the original order.' : error.message) }, error.status ?? 400);
+    }
+  };
+  const server = listen ? httpServer(handle) : null;
   if (server) {
     await new Promise((resolve, reject) => {
       server.once('error', reject);

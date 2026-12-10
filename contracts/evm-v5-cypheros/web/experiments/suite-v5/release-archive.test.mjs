@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { encodeAbiParameters, keccak256 } from 'viem';
 import { test } from 'node:test';
 import { createReleaseArchive } from './release-archive.mjs';
+import { verifyReleaseArchive } from './release-verify.mjs';
 
 function git(directory, args) {
   return execFileSync('git', ['-C', directory, ...args], { stdio: 'pipe', windowsHide: true }).toString().trim();
@@ -30,7 +31,7 @@ function archivedFiles(tar) {
   return result;
 }
 
-test('fixed Release archive contains exactly the selected file from its Git commit', (t) => {
+test('fixed Release archive contains exactly the selected file from its Git commit', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'igit-v5-release-archive-'));
   const worktree = join(root, 'worktree');
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -77,6 +78,23 @@ test('fixed Release archive contains exactly the selected file from its Git comm
   assert.notEqual(selected.binding.files[0].sha256, createHash('sha256').update(committedPrivate).digest('hex'));
   assert.equal(selected.archiveSha256, createHash('sha256').update(selected.payload).digest('hex'));
   assert.doesNotMatch(selected.payload.toString('latin1'), /private\.txt/);
+  assert.deepEqual(await verifyReleaseArchive(selected.payload, selected.binding), selected.binding.files);
+  await assert.rejects(verifyReleaseArchive(selected.payload, { ...selected.binding,
+    files: [{ ...selected.binding.files[0], path: 'demo-private-test/private.txt' }] }), { code: 'RELEASE_ARCHIVE_INVALID' });
+  await assert.rejects(verifyReleaseArchive(selected.payload, { ...selected.binding,
+    files: [{ ...selected.binding.files[0], sha256: '0'.repeat(64) }] }), { code: 'RELEASE_ARCHIVE_INVALID' });
+  await assert.rejects(verifyReleaseArchive(selected.payload, { ...selected.binding,
+    files: [{ ...selected.binding.files[0], gitBlobOid: '0'.repeat(40) }] }), { code: 'RELEASE_ARCHIVE_INVALID' });
+  const extra = createReleaseArchive(worktree, { ...selected.binding }, commit,
+    ['demo-private-test/sale.txt', 'demo-private-test/private.txt']);
+  await assert.rejects(verifyReleaseArchive(extra.payload, selected.binding), { code: 'RELEASE_ARCHIVE_INVALID' });
+  const tampered = Buffer.from(selected.payload);
+  tampered[512] ^= 1;
+  await assert.rejects(verifyReleaseArchive(tampered, selected.binding), { code: 'RELEASE_ARCHIVE_INVALID' });
+  writeFileSync(join(worktree, 'demo-private-test/sale.txt'), 'seller updated sale\n');
+  git(worktree, ['add', '.']);
+  git(worktree, ['commit', '--quiet', '-m', 'Update sale']);
+  assert.deepEqual(await verifyReleaseArchive(selected.payload, selected.binding), selected.binding.files);
 
   assert.throws(() => createReleaseArchive(worktree, {
     chainId: 1439,

@@ -42,6 +42,8 @@ export class ReleaseIssue extends Error {
   constructor(code, message, cause) {
     super(message, { cause });
     this.code = code;
+    this.requestId = cause?.requestId;
+    this.stage = cause?.stage;
   }
 }
 
@@ -64,6 +66,9 @@ export async function releaseStep(code, action) {
     let detail = 'ERROR';
     let reason = '未完成。';
     for (let current = error, depth = 0; current && depth < 8; current = current.cause, depth++) {
+      if (typeof current.code === 'string' && /^[A-Z][A-Z0-9_]{2,70}$/.test(current.code) && !authorizationErrors.has(current.code)) {
+        throw new ReleaseIssue(code + '-' + current.code, label + '未完成。' + recovery, current);
+      }
       if (authorizationErrors.has(current.code)) {
         throw new ReleaseIssue(code + '-' + current.code, authorizationErrors.get(current.code), error);
       }

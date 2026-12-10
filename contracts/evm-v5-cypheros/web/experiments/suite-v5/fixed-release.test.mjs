@@ -13,7 +13,7 @@ import { encodeAbiParameters, encodeEventTopics, keccak256, parseAbiItem } from 
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { makeFixedRelease } from './cli.mjs';
 import { cypherosAssets } from './cypheros.mjs';
-import { authorize, encryptionIdentity, openResource, post } from './reader.mjs';
+import { authorize, decode, encryptionIdentity, hash, openResource, post, readMessage } from './reader.mjs';
 import { settlementMessage } from './paid-profile.mjs';
 import { start } from './service.mjs';
 import { attestPayment, privateTransferAddress } from './verify-cypheros.mjs';
@@ -47,17 +47,31 @@ test('fixed Release order, buyer-signed CypherOS verification, envelope delivery
   const root = mkdtempSync(join(tmpdir(), 'igit-v5-fixed-release-'));
   const state = join(root, 'state');
   const port = await freePort();
-  const payload = Buffer.from('fixed release source archive fixture\n');
+  const sale = Buffer.from('fixed release source archive fixture\n');
+  const header = Buffer.alloc(512);
+  header.write('demo-private-test/sale.txt');
+  header.write('0000644\0', 100);
+  header.write('0000000\0', 108);
+  header.write('0000000\0', 116);
+  header.write(sale.length.toString(8).padStart(11, '0') + '\0', 124);
+  header.write('00000000000\0', 136);
+  header.fill(32, 148, 156);
+  header[156] = 48;
+  header.write('ustar\0', 257);
+  header.write('00', 263);
+  header.write(header.reduce((sum, value) => sum + value, 0).toString(8).padStart(6, '0') + '\0 ', 148);
+  const payload = Buffer.concat([header, sale, Buffer.alloc(512 - sale.length), Buffer.alloc(1024)]);
   const issuerKey = generatePrivateKey();
   const issuer = privateKeyToAccount(issuerKey);
   const recipient = privateTransferAddress(1n);
   const secondRecipient = privateTransferAddress(2n);
   const thirdRecipient = privateTransferAddress(3n);
+  const fourthRecipient = privateTransferAddress(4n);
   const paymentConfig = {
     issuerKey,
-    recipientScalars: { [recipient]: '1', [secondRecipient]: '2', [thirdRecipient]: '3' },
+    recipientScalars: { [recipient]: '1', [secondRecipient]: '2', [thirdRecipient]: '3', [fourthRecipient]: '4' },
     payment: { ...cypherosAssets.WINJ, issuer: issuer.address.toLowerCase(), amount: '2000000000000000',
-      firstBlock: '99', recipients: [recipient, secondRecipient, thirdRecipient] },
+      firstBlock: '99', recipients: [recipient, secondRecipient, thirdRecipient, fourthRecipient] },
   };
   const publicProfile = { origin: `http://127.0.0.1:${port}`, webOrigin: 'https://suite-v5.igit.xyz',
     chainId: 1439, directory: '0x227b8a511660244a63a896026644397c081ed26f', listenPort: port };
@@ -67,8 +81,8 @@ test('fixed Release order, buyer-signed CypherOS verification, envelope delivery
     [repositoryOwner, repositoryName]));
   const binding = { schema: 1, chainId: 1439, directory: publicProfile.directory, repositoryId,
     repositoryOwner, repositoryName, sourceCommit: 'a'.repeat(40),
-    files: [{ path: 'demo-private-test/sale.txt', sha256: createHash('sha256').update(payload).digest('hex'),
-      gitBlobOid: 'b'.repeat(40) }] };
+    files: [{ path: 'demo-private-test/sale.txt', sha256: createHash('sha256').update(sale).digest('hex'),
+      gitBlobOid: createHash('sha1').update(`blob ${sale.length}\0`).update(sale).digest('hex') }] };
   await makeFixedRelease(state, publicProfile,
     { title: 'Suite v5 test release', description: 'Encrypted fixed release fixture', filename: 'source.tar', binding },
     paymentConfig, payload);
@@ -83,13 +97,19 @@ test('fixed Release order, buyer-signed CypherOS verification, envelope delivery
   const blockHash = '0x' + '3'.repeat(64);
   const logs = [paymentLog(paymentConfig.payment.pool, issuer.address, 1n, BigInt(paymentConfig.payment.amount))];
   let finalized = 100n;
+  let rpcChainId = 1439;
+  let receiptError;
+  let revertedTransaction;
   const chain = {
-    getChainId: async () => 1439,
+    getChainId: async () => rpcChainId,
     getBlock: async ({ blockTag }) => blockTag === 'finalized' ? { number: finalized } : { hash: blockHash },
-    getTransactionReceipt: async ({ hash }) => ({ status: 'success', transactionHash: hash, blockNumber: 100n,
+    getTransactionReceipt: async ({ hash }) => {
+      if (receiptError) throw receiptError;
+      return { status: hash === revertedTransaction ? 'reverted' : 'success', transactionHash: hash, blockNumber: 100n,
       blockHash, logs: hash === transaction ? logs : hash === recoveryTransaction ?
         [paymentLog(paymentConfig.payment.pool, issuer.address, 3n, BigInt(paymentConfig.payment.amount))] : [paymentLog(paymentConfig.payment.pool, issuer.address,
-        hash === legacyTransaction ? 2n : 1n, hash === legacyTransaction ? BigInt(paymentConfig.payment.amount) : 1n)] }),
+        hash === legacyTransaction ? 2n : 1n, hash === legacyTransaction ? BigInt(paymentConfig.payment.amount) : 1n)] };
+    },
     readContract: async ({ address }) => address === paymentConfig.payment.pool ? 4 : 18,
   };
   const paymentVerifier = (seller, order, hash) => attestPayment(seller, order, hash, undefined, chain);
@@ -153,20 +173,9 @@ test('fixed Release order, buyer-signed CypherOS verification, envelope delivery
   }), /signature is invalid/);
   await assert.rejects(post(profile.origin, 'redeem-cypheros', {}), /buyer-signed/);
 
-  const signature = await buyer.signMessage({ message: settlementMessage(profile, order, transaction) });
-  const submit = (value = transaction, sig = signature) => post(profile.origin, 'settle-cypheros',
-    { orderId: order.id, transaction: value, signature: sig });
-  finalized = 99n;
-  await assert.rejects(submit(), /not a finalized/);
-  finalized = 100n;
-  const wrong = '0x' + '4'.repeat(64);
-  await assert.rejects(submit(wrong, await buyer.signMessage({ message: settlementMessage(profile, order, wrong) })), /exactly one output/);
   const other = privateKeyToAccount(generatePrivateKey());
   const wrongKey = await encryptionIdentity();
   const otherOrder = await authorize(profile, other, wrongKey, resource, 'order');
-  const otherSignature = await other.signMessage({ message: settlementMessage(profile, otherOrder, transaction) });
-  await assert.rejects(post(profile.origin, 'settle-cypheros', { orderId: otherOrder.id, transaction,
-    signature: otherSignature }), /exactly one output/);
 
   browser = await chromium.launch({ executablePath: process.env.IGIT_V5_CHROMIUM });
   const page = await browser.newPage({ acceptDownloads: true });
@@ -266,6 +275,46 @@ test('fixed Release order, buyer-signed CypherOS verification, envelope delivery
   await page.unroute(indexURL);
   await page.unroute(rpcURL);
   await page.unroute(relayerURL);
+  const recoverySignature = await other.signMessage({ message: settlementMessage(profile, otherOrder, legacyTransaction) });
+  finalized = 99n;
+  await assert.rejects(post(profile.origin, 'settle-cypheros', { orderId: otherOrder.id,
+    transaction: legacyTransaction, signature: recoverySignature }), /not a finalized/);
+  const pendingPayment = service.orders.releasePaymentState(otherOrder.id);
+  assert.equal(pendingPayment.status, 'pending');
+  assert.equal(pendingPayment.transaction, legacyTransaction);
+  assert.deepEqual(pendingPayment.paymentReceipt, {
+    transaction: legacyTransaction, block: '100', blockHash, receiptStatus: 'success',
+    finalizedBlock: '99', finalized: false,
+  });
+  const restored = await authorize(profile, other, wrongKey, resource, 'order');
+  assert.equal(restored.id, otherOrder.id);
+  assert.equal(restored.transaction, legacyTransaction);
+  assert.equal(restored.status, 'pending');
+  assert.deepEqual(restored.paymentReceipt, pendingPayment.paymentReceipt);
+  finalized = 100n;
+  rpcChainId = 1;
+  await assert.rejects(paymentVerifier({ ...config, ...JSON.parse(readFileSync(join(state, 'seller.json'), 'utf8')) },
+    otherOrder, legacyTransaction), error => error.code === 'PAYMENT_CHAIN_MISMATCH');
+  rpcChainId = 1439;
+  receiptError = Object.assign(new Error('sensitive RPC provider response'), { name: 'TimeoutError' });
+  await assert.rejects(paymentVerifier({ ...config, ...JSON.parse(readFileSync(join(state, 'seller.json'), 'utf8')) },
+    otherOrder, legacyTransaction), error => error.code === 'PAYMENT_RPC_TIMEOUT' && error.status === 504);
+  receiptError = undefined;
+  revertedTransaction = recoveryTransaction;
+  await assert.rejects(paymentVerifier({ ...config, ...JSON.parse(readFileSync(join(state, 'seller.json'), 'utf8')) },
+    { ...otherOrder, recipient: fourthRecipient }, recoveryTransaction), error =>
+      error.code === 'PAYMENT_REVERTED' && error.receipt.finalized && error.receipt.receiptStatus === 'reverted');
+  revertedTransaction = undefined;
+  const wrong = '0x' + '4'.repeat(64);
+  await assert.rejects(paymentVerifier({ ...config, ...JSON.parse(readFileSync(join(state, 'seller.json'), 'utf8')) }, order, wrong),
+    error => error.code === 'PAYMENT_AMOUNT_MISMATCH');
+  await assert.rejects(post(profile.origin, 'settle-cypheros', { orderId: otherOrder.id, transaction: wrong,
+    signature: await other.signMessage({ message: settlementMessage(profile, otherOrder, wrong) }) }),
+    error => error.code === 'PAYMENT_TRANSACTION_CONFLICT');
+  await assert.rejects(post(profile.origin, 'settle-cypheros', { orderId: order.id,
+    transaction: legacyTransaction,
+    signature: await buyer.signMessage({ message: settlementMessage(profile, order, legacyTransaction) }),
+  }), /existing payment transaction/);
   const journalKey = ['igit-cypheros', profile.chainId, profile.directory, order.buyer, order.id].join(':');
   const commitment = '777';
   await page.evaluate(({ journalKey, commitment }) => {
@@ -288,6 +337,9 @@ test('fixed Release order, buyer-signed CypherOS verification, envelope delivery
   const browserGrant = page.waitForResponse(response => response.url().endsWith('/api/settle-cypheros'));
   const recovered = page.waitForEvent('download');
   await page.locator('#checkout').click();
+  const signature = await buyer.signMessage({ message: settlementMessage(profile, order, transaction) });
+  const submit = (value = transaction, sig = signature) => post(profile.origin, 'settle-cypheros',
+    { orderId: order.id, transaction: value, signature: sig });
   let grant;
   try {
     grant = await (await browserGrant).json();
@@ -326,8 +378,21 @@ test('fixed Release order, buyer-signed CypherOS verification, envelope delivery
   await assert.rejects(authorize(profile, other, wrongKey, resource, 'release-recover/' + otherOrder.id), /Access denied/);
   await assert.rejects(authorize(profile, other, wrongKey, resource, 'release-recover/' + order.id), /Access denied/);
   assert.deepEqual(await authorize(profile, other, wrongKey, resource, 'release-orders'),
-    { orders: [{ id: otherOrder.id, status: 'pending' }] });
-  const pending = await authorize(profile, buyer, wrongKey, resource, 'order');
+    { orders: [{ id: otherOrder.id, status: 'pending', transaction: legacyTransaction,
+      paymentCode: 'PAYMENT_UNFINALIZED', paymentReceipt: pendingPayment.paymentReceipt }] });
+  await assert.rejects(authorize(profile, buyer, wrongKey, resource, 'order'),
+    error => error.status === 409 && error.code === 'READING_KEY_MISMATCH' && !!error.requestId);
+  // Preserve recovery coverage for duplicate orders created by older deployments.
+  const challenge = await post(profile, 'challenge', { resource, wallet: buyer.address.toLowerCase(), publicKey: wrongKey.publicKey, action: 'order' });
+  const proof = { ...challenge, origin: profile.origin, signature: await buyer.signMessage({ message: readMessage({
+    ...challenge, profile, resource, wallet: buyer.address.toLowerCase(), keyHash: await hash(decode(wrongKey.publicKey)), action: 'order',
+  }) }) };
+  const pending = service.orders.transaction(() => {
+    const value = service.orders.insert(service.orders.orderFields(buyer.address.toLowerCase(), resource));
+    service.orders.db.prepare('INSERT INTO profile_order_keys (orderId, publicKey, proof) VALUES (?, ?, ?)')
+      .run(value.id, wrongKey.publicKey, JSON.stringify(proof));
+    return value;
+  });
 
   const replacementDownload = page.waitForEvent('download');
   await page.locator('#generate').click();
@@ -413,7 +478,9 @@ test('fixed Release order, buyer-signed CypherOS verification, envelope delivery
         heads++;
         return Promise.resolve(new Response(null));
       }
-      return Promise.resolve(new Response(readFileSync(join(serviceDirectory, 'objects', url.pathname.split('/').at(-1)))));
+      return Promise.resolve(new Response(readFileSync(join(serviceDirectory, 'objects', url.pathname.split('/').at(-1))), {
+        headers: { 'Content-Type': 'application/octet-stream' },
+      }));
     }
     return fetchOriginal(input, options);
   });
@@ -422,7 +489,12 @@ test('fixed Release order, buyer-signed CypherOS verification, envelope delivery
     checkRPC: async () => { throw new Error('dependency details must remain private'); } });
   const migratedHealth = await fetch(releaseOrigin + '/health');
   assert.equal(migratedHealth.status, 503, await migratedHealth.clone().text());
-  assert.deepEqual(await migratedHealth.json(), { ok: false, checks: { orders: true, storage: true, rpc: false } });
+  const healthResult = await migratedHealth.json();
+  assert.deepEqual(healthResult.checks, { orders: true, storage: true, rpc: false });
+  assert.equal(healthResult.ok, false);
+  assert.equal(healthResult.code, 'REQUEST_FAILED');
+  assert.equal(healthResult.stage, 'authorization');
+  assert.match(healthResult.requestId, /^[a-f0-9-]{36}$/);
   assert.equal(heads, 2);
   assert.equal((await (await fetch(releaseOrigin + '/profile')).json()).origin, releaseOrigin);
   assert.equal((await fetch(profile.origin + '/profile')).status, 403);

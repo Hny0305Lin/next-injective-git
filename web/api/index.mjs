@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { deriveSuiteV5ObjectProxyKey, R2OrderStateStore } from "../server/suite-v5-state.mjs";
 
 const MAX_REQUEST_BYTES = 1024 * 1024;
@@ -56,6 +56,7 @@ function requestPath(request, origin) {
 
 function requestForService(request, path, bytes) {
   return {
+    requestId: request.requestId,
     method: request.method,
     headers: request.headers,
     socket: request.socket,
@@ -221,6 +222,9 @@ async function handleAttempt(request, response, currentRuntime, path, bodyBytes)
 }
 
 export default async function handler(request, response) {
+  const requestId = response.requestId ?? randomUUID();
+  request.requestId = requestId;
+  response.setHeader("X-Request-ID", requestId);
   let stage = "configuration";
   try {
     const currentRuntime = loadRuntime();
@@ -237,17 +241,19 @@ export default async function handler(request, response) {
     response.statusCode = 503;
     response.setHeader("Content-Type", "application/json; charset=utf-8");
     response.setHeader("Cache-Control", "no-store");
-    response.end(JSON.stringify({ error: "Suite v5 order state is busy. Retry the same order." }));
+    response.end(JSON.stringify({ code: "ORDER_STATE_BUSY", stage, requestId,
+      error: "Suite v5 order state is busy. Retry the same order." }));
   } catch (error) {
     console.error("Suite v5 service failed", {
       stage,
+      requestId,
       code: error?.code ?? error?.name ?? "Error",
-      message: typeof error?.message === "string" ? error.message.slice(0, 240) : "unknown error",
       status: Number.isInteger(error?.status) ? error.status : undefined,
     });
     response.statusCode = 503;
     response.setHeader("Content-Type", "application/json; charset=utf-8");
     response.setHeader("Cache-Control", "no-store");
-    response.end(JSON.stringify({ error: "Suite v5 release service is unavailable." }));
+    response.end(JSON.stringify({ code: "SERVICE_" + stage.toUpperCase().replaceAll("-", "_"), stage, requestId,
+      error: "Suite v5 release service is unavailable. Retry the original order." }));
   }
 }

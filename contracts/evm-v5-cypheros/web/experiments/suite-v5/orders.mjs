@@ -34,6 +34,18 @@ export class Orders {
     if (paidRelease) {
       this.db.exec(`PRAGMA journal_mode = WAL;
         CREATE TABLE IF NOT EXISTS release_health (id INTEGER PRIMARY KEY CHECK (id = 1), checked_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS release_payments (
+          orderId TEXT PRIMARY KEY REFERENCES orders(id), transactionHash TEXT NOT NULL UNIQUE,
+          status TEXT NOT NULL, code TEXT, receipt TEXT, updatedAt INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS release_payment_attempts (
+          orderId TEXT NOT NULL REFERENCES orders(id), sequence INTEGER NOT NULL, transactionHash TEXT NOT NULL UNIQUE,
+          status TEXT NOT NULL, code TEXT, receipt TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+          PRIMARY KEY (orderId, sequence)
+        );
+        INSERT OR IGNORE INTO release_payment_attempts
+          (orderId, sequence, transactionHash, status, code, receipt, createdAt, updatedAt)
+          SELECT orderId, 1, transactionHash, status, code, receipt, updatedAt, updatedAt FROM release_payments;
         CREATE TABLE IF NOT EXISTS release_key_recoveries (
           orderId TEXT NOT NULL REFERENCES orders(id), sequence INTEGER NOT NULL, recoveredAt INTEGER NOT NULL,
           oldKey TEXT NOT NULL, newKey TEXT NOT NULL, oldProof TEXT NOT NULL, newProof TEXT NOT NULL,
@@ -87,7 +99,13 @@ export class Orders {
       if (existing) {
         const { proof, ...order } = existing;
         return { ...order, ...details, publicKey: reader.publicKey, proof: JSON.parse(proof),
-          ...(this.paidRelease ? this.settledReleaseGrant(order.id) : {}) };
+          ...(this.paidRelease ? this.releasePaymentState(order.id) : {}) };
+      }
+      if (this.paidRelease && this.db.prepare('SELECT 1 FROM orders WHERE buyer = ? AND resource = ? AND digest = ?')
+        .get(buyer, resource, this.offer.digest)) {
+        throw Object.assign(new Error('Load the original reading key or use signed reading-key recovery.'),
+          { code: 'READING_KEY_MISMATCH', status: 409,
+            publicMessage: 'Load the original reading key or use signed reading-key recovery.' });
       }
       const order = this.insert(this.orderFields(buyer, resource));
       this.db.prepare('INSERT INTO profile_order_keys (orderId, publicKey, proof) VALUES (?, ?, ?)')
@@ -178,15 +196,73 @@ export class Orders {
     const settled = this.db.prepare('SELECT grantId, evidence FROM redemptions WHERE orderId = ?').get(orderId);
     if (!settled) return;
     const { transaction, block, blockHash } = JSON.parse(settled.evidence).receipt;
-    if (expectedTransaction !== undefined && transaction !== expectedTransaction) throw new Error('Order already settled');
+    if (expectedTransaction !== undefined && transaction !== expectedTransaction) {
+      throw Object.assign(new Error('Order already settled'), { code: 'ORDER_ALREADY_SETTLED', status: 409 });
+    }
     return { grantId: settled.grantId, receipt: { transaction, block, blockHash } };
   }
 
+  releasePaymentState(orderId) {
+    const settled = this.settledReleaseGrant(orderId);
+    if (settled) return { status: 'settled', ...settled };
+    const payment = this.db.prepare('SELECT transactionHash, status, code, receipt FROM release_payments WHERE orderId = ?').get(orderId);
+    if (!payment) return { status: 'pending' };
+    return { status: payment.status, transaction: payment.transactionHash,
+      ...(payment.code ? { paymentCode: payment.code } : {}),
+      ...(payment.receipt ? { paymentReceipt: JSON.parse(payment.receipt) } : {}) };
+  }
+
+  recordReleasePayment(orderId, transaction, status, code, receipt) {
+    return this.transaction(() => {
+      const current = this.db.prepare('SELECT * FROM release_payments WHERE orderId = ?').get(orderId);
+      const transactionOwner = this.db.prepare('SELECT orderId FROM release_payment_attempts WHERE transactionHash = ?')
+        .get(transaction);
+      if (transactionOwner && transactionOwner.orderId !== orderId) {
+        throw Object.assign(new Error('Continue the existing payment transaction.'), { code: 'PAYMENT_TRANSACTION_CONFLICT', status: 409,
+          publicMessage: 'Continue the existing payment transaction.' });
+      }
+      const now = Date.now();
+      if (!current) {
+        this.db.prepare(`INSERT INTO release_payment_attempts
+          (orderId, sequence, transactionHash, status, code, receipt, createdAt, updatedAt)
+          VALUES (?, 1, ?, ?, ?, ?, ?, ?)`)
+          .run(orderId, transaction, status, code ?? null, receipt ? JSON.stringify(receipt) : null, now, now);
+        this.db.prepare('INSERT INTO release_payments VALUES (?, ?, ?, ?, ?, ?)')
+          .run(orderId, transaction, status, code ?? null, receipt ? JSON.stringify(receipt) : null, now);
+        return;
+      }
+
+      if (current.transactionHash !== transaction) {
+        if (current.status !== 'reverted' || status !== 'submitted') {
+          throw Object.assign(new Error('Continue the existing payment transaction.'), { code: 'PAYMENT_TRANSACTION_CONFLICT', status: 409,
+            publicMessage: 'Continue the existing payment transaction.' });
+        }
+        const sequence = this.db.prepare('SELECT COALESCE(MAX(sequence), 0) + 1 AS sequence FROM release_payment_attempts WHERE orderId = ?')
+          .get(orderId).sequence;
+        this.db.prepare(`INSERT INTO release_payment_attempts
+          (orderId, sequence, transactionHash, status, code, receipt, createdAt, updatedAt)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(orderId, sequence, transaction, status, code ?? null, receipt ? JSON.stringify(receipt) : null, now, now);
+        this.db.prepare(`UPDATE release_payments SET transactionHash = ?, status = ?, code = ?, receipt = ?, updatedAt = ?
+          WHERE orderId = ?`).run(transaction, status, code ?? null, receipt ? JSON.stringify(receipt) : null, now, orderId);
+        return;
+      }
+
+      if (['confirmed', 'reverted', 'rejected'].includes(current.status) && current.status !== status) return;
+      if (current.status === 'failed' && status === 'submitted') return;
+      const paymentReceipt = receipt ? JSON.stringify(receipt) : current.receipt;
+      this.db.prepare('UPDATE release_payment_attempts SET status = ?, code = ?, receipt = ?, updatedAt = ? WHERE orderId = ? AND transactionHash = ?')
+        .run(status, code ?? null, paymentReceipt, now, orderId, transaction);
+      this.db.prepare(`UPDATE release_payments SET status = ?, code = ?, receipt = ?, updatedAt = ?
+        WHERE orderId = ?`).run(status, code ?? null, paymentReceipt, now, orderId);
+    });
+  }
+
   releaseOrders(buyer) {
-    return this.db.prepare(`SELECT orders.id, grantId FROM orders LEFT JOIN redemptions ON orders.id = redemptions.orderId
+    return this.db.prepare(`SELECT orders.id FROM orders LEFT JOIN redemptions ON orders.id = redemptions.orderId
       WHERE buyer = ? AND resource = ? AND digest = ? ORDER BY orders.rowid DESC`)
       .all(buyer, this.offer.resource, this.offer.digest)
-      .map(({ id, grantId }) => ({ id, status: grantId ? 'settled' : 'pending' }));
+      .map(({ id }) => ({ id, ...this.releasePaymentState(id) }));
   }
 
   async recoverReleaseKey(order, newKey, proof, fulfillment) {

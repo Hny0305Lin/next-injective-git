@@ -14111,7 +14111,7 @@ async function readResponseBody(response, { maxResponseBodySize }) {
     return body3;
   }
   const reader = response.body.getReader();
-  const decoder2 = new TextDecoder();
+  const decoder3 = new TextDecoder();
   let body2 = "";
   let size5 = 0;
   try {
@@ -14127,9 +14127,9 @@ async function readResponseBody(response, { maxResponseBodySize }) {
           size: size5
         });
       }
-      body2 += decoder2.decode(value, { stream: true });
+      body2 += decoder3.decode(value, { stream: true });
     }
-    body2 += decoder2.decode();
+    body2 += decoder3.decode();
     return body2;
   } finally {
     reader.releaseLock();
@@ -19478,6 +19478,16 @@ var init_subscription = __esm({
   }
 });
 
+// ../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-verify.mjs
+var decoder2, encoder5;
+var init_release_verify = __esm({
+  "../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-verify.mjs"() {
+    "use strict";
+    decoder2 = new TextDecoder("utf-8", { fatal: true });
+    encoder5 = new TextEncoder();
+  }
+});
+
 // ../contracts/evm-v5-cypheros/web/experiments/suite-v5/reader.mjs
 async function describe(bytes) {
   return { size: bytes.byteLength, sha256: await hash3(bytes) };
@@ -19488,6 +19498,7 @@ var init_reader = __esm({
     "use strict";
     init_paid_profile();
     init_subscription();
+    init_release_verify();
     utf8 = new TextEncoder();
     text = new TextDecoder("utf-8", { fatal: true });
     encode4 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -19651,15 +19662,15 @@ var require_poseidon4 = __commonJS({
 async function hmac2(key, string) {
   const cryptoKey = await crypto.subtle.importKey(
     "raw",
-    typeof key === "string" ? encoder5.encode(key) : key,
+    typeof key === "string" ? encoder6.encode(key) : key,
     { name: "HMAC", hash: { name: "SHA-256" } },
     false,
     ["sign"]
   );
-  return crypto.subtle.sign("HMAC", cryptoKey, encoder5.encode(string));
+  return crypto.subtle.sign("HMAC", cryptoKey, encoder6.encode(string));
 }
 async function hash5(content) {
-  return crypto.subtle.digest("SHA-256", typeof content === "string" ? encoder5.encode(content) : content);
+  return crypto.subtle.digest("SHA-256", typeof content === "string" ? encoder6.encode(content) : content);
 }
 function buf2hex(arrayBuffer) {
   const buffer2 = new Uint8Array(arrayBuffer);
@@ -19720,10 +19731,10 @@ function guessServiceRegion(url, headers) {
   }
   return [HOST_SERVICES[service] || service, region || ""];
 }
-var encoder5, HOST_SERVICES, UNSIGNABLE_HEADERS, AwsClient, AwsV4Signer, HEX_CHARS;
+var encoder6, HOST_SERVICES, UNSIGNABLE_HEADERS, AwsClient, AwsV4Signer, HEX_CHARS;
 var init_aws4fetch_esm = __esm({
   "../contracts/evm-v5-cypheros/web/node_modules/aws4fetch/dist/aws4fetch.esm.mjs"() {
-    encoder5 = new TextEncoder();
+    encoder6 = new TextEncoder();
     HOST_SERVICES = {
       appstream2: "appstream",
       cloudhsmv2: "cloudhsm",
@@ -20028,7 +20039,7 @@ var init_release_storage = __esm({
 
 // ../contracts/evm-v5-cypheros/web/experiments/suite-v5/service.mjs
 init_esm();
-import { randomBytes as randomBytes2, timingSafeEqual } from "node:crypto";
+import { randomBytes as randomBytes2, randomUUID as randomUUID2, timingSafeEqual } from "node:crypto";
 import { createServer as httpServer } from "node:http";
 import { existsSync, readFileSync as readFileSync2 } from "node:fs";
 import { open } from "node:fs/promises";
@@ -20324,6 +20335,18 @@ var Orders = class {
     if (paidRelease) {
       this.db.exec(`PRAGMA journal_mode = WAL;
         CREATE TABLE IF NOT EXISTS release_health (id INTEGER PRIMARY KEY CHECK (id = 1), checked_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS release_payments (
+          orderId TEXT PRIMARY KEY REFERENCES orders(id), transactionHash TEXT NOT NULL UNIQUE,
+          status TEXT NOT NULL, code TEXT, receipt TEXT, updatedAt INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS release_payment_attempts (
+          orderId TEXT NOT NULL REFERENCES orders(id), sequence INTEGER NOT NULL, transactionHash TEXT NOT NULL UNIQUE,
+          status TEXT NOT NULL, code TEXT, receipt TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+          PRIMARY KEY (orderId, sequence)
+        );
+        INSERT OR IGNORE INTO release_payment_attempts
+          (orderId, sequence, transactionHash, status, code, receipt, createdAt, updatedAt)
+          SELECT orderId, 1, transactionHash, status, code, receipt, updatedAt, updatedAt FROM release_payments;
         CREATE TABLE IF NOT EXISTS release_key_recoveries (
           orderId TEXT NOT NULL REFERENCES orders(id), sequence INTEGER NOT NULL, recoveredAt INTEGER NOT NULL,
           oldKey TEXT NOT NULL, newKey TEXT NOT NULL, oldProof TEXT NOT NULL, newProof TEXT NOT NULL,
@@ -20377,8 +20400,18 @@ var Orders = class {
           ...details,
           publicKey: reader.publicKey,
           proof: JSON.parse(proof),
-          ...this.paidRelease ? this.settledReleaseGrant(order3.id) : {}
+          ...this.paidRelease ? this.releasePaymentState(order3.id) : {}
         };
+      }
+      if (this.paidRelease && this.db.prepare("SELECT 1 FROM orders WHERE buyer = ? AND resource = ? AND digest = ?").get(buyer, resource, this.offer.digest)) {
+        throw Object.assign(
+          new Error("Load the original reading key or use signed reading-key recovery."),
+          {
+            code: "READING_KEY_MISMATCH",
+            status: 409,
+            publicMessage: "Load the original reading key or use signed reading-key recovery."
+          }
+        );
       }
       const order2 = this.insert(this.orderFields(buyer, resource));
       this.db.prepare("INSERT INTO profile_order_keys (orderId, publicKey, proof) VALUES (?, ?, ?)").run(order2.id, reader.publicKey, JSON.stringify(reader.proof));
@@ -20465,12 +20498,69 @@ var Orders = class {
     const settled = this.db.prepare("SELECT grantId, evidence FROM redemptions WHERE orderId = ?").get(orderId);
     if (!settled) return;
     const { transaction, block, blockHash } = JSON.parse(settled.evidence).receipt;
-    if (expectedTransaction !== void 0 && transaction !== expectedTransaction) throw new Error("Order already settled");
+    if (expectedTransaction !== void 0 && transaction !== expectedTransaction) {
+      throw Object.assign(new Error("Order already settled"), { code: "ORDER_ALREADY_SETTLED", status: 409 });
+    }
     return { grantId: settled.grantId, receipt: { transaction, block, blockHash } };
   }
+  releasePaymentState(orderId) {
+    const settled = this.settledReleaseGrant(orderId);
+    if (settled) return { status: "settled", ...settled };
+    const payment = this.db.prepare("SELECT transactionHash, status, code, receipt FROM release_payments WHERE orderId = ?").get(orderId);
+    if (!payment) return { status: "pending" };
+    return {
+      status: payment.status,
+      transaction: payment.transactionHash,
+      ...payment.code ? { paymentCode: payment.code } : {},
+      ...payment.receipt ? { paymentReceipt: JSON.parse(payment.receipt) } : {}
+    };
+  }
+  recordReleasePayment(orderId, transaction, status, code, receipt) {
+    return this.transaction(() => {
+      const current = this.db.prepare("SELECT * FROM release_payments WHERE orderId = ?").get(orderId);
+      const transactionOwner = this.db.prepare("SELECT orderId FROM release_payment_attempts WHERE transactionHash = ?").get(transaction);
+      if (transactionOwner && transactionOwner.orderId !== orderId) {
+        throw Object.assign(new Error("Continue the existing payment transaction."), {
+          code: "PAYMENT_TRANSACTION_CONFLICT",
+          status: 409,
+          publicMessage: "Continue the existing payment transaction."
+        });
+      }
+      const now = Date.now();
+      if (!current) {
+        this.db.prepare(`INSERT INTO release_payment_attempts
+          (orderId, sequence, transactionHash, status, code, receipt, createdAt, updatedAt)
+          VALUES (?, 1, ?, ?, ?, ?, ?, ?)`).run(orderId, transaction, status, code ?? null, receipt ? JSON.stringify(receipt) : null, now, now);
+        this.db.prepare("INSERT INTO release_payments VALUES (?, ?, ?, ?, ?, ?)").run(orderId, transaction, status, code ?? null, receipt ? JSON.stringify(receipt) : null, now);
+        return;
+      }
+      if (current.transactionHash !== transaction) {
+        if (current.status !== "reverted" || status !== "submitted") {
+          throw Object.assign(new Error("Continue the existing payment transaction."), {
+            code: "PAYMENT_TRANSACTION_CONFLICT",
+            status: 409,
+            publicMessage: "Continue the existing payment transaction."
+          });
+        }
+        const sequence = this.db.prepare("SELECT COALESCE(MAX(sequence), 0) + 1 AS sequence FROM release_payment_attempts WHERE orderId = ?").get(orderId).sequence;
+        this.db.prepare(`INSERT INTO release_payment_attempts
+          (orderId, sequence, transactionHash, status, code, receipt, createdAt, updatedAt)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(orderId, sequence, transaction, status, code ?? null, receipt ? JSON.stringify(receipt) : null, now, now);
+        this.db.prepare(`UPDATE release_payments SET transactionHash = ?, status = ?, code = ?, receipt = ?, updatedAt = ?
+          WHERE orderId = ?`).run(transaction, status, code ?? null, receipt ? JSON.stringify(receipt) : null, now, orderId);
+        return;
+      }
+      if (["confirmed", "reverted", "rejected"].includes(current.status) && current.status !== status) return;
+      if (current.status === "failed" && status === "submitted") return;
+      const paymentReceipt = receipt ? JSON.stringify(receipt) : current.receipt;
+      this.db.prepare("UPDATE release_payment_attempts SET status = ?, code = ?, receipt = ?, updatedAt = ? WHERE orderId = ? AND transactionHash = ?").run(status, code ?? null, paymentReceipt, now, orderId, transaction);
+      this.db.prepare(`UPDATE release_payments SET status = ?, code = ?, receipt = ?, updatedAt = ?
+        WHERE orderId = ?`).run(status, code ?? null, paymentReceipt, now, orderId);
+    });
+  }
   releaseOrders(buyer) {
-    return this.db.prepare(`SELECT orders.id, grantId FROM orders LEFT JOIN redemptions ON orders.id = redemptions.orderId
-      WHERE buyer = ? AND resource = ? AND digest = ? ORDER BY orders.rowid DESC`).all(buyer, this.offer.resource, this.offer.digest).map(({ id: id2, grantId }) => ({ id: id2, status: grantId ? "settled" : "pending" }));
+    return this.db.prepare(`SELECT orders.id FROM orders LEFT JOIN redemptions ON orders.id = redemptions.orderId
+      WHERE buyer = ? AND resource = ? AND digest = ? ORDER BY orders.rowid DESC`).all(buyer, this.offer.resource, this.offer.digest).map(({ id: id2 }) => ({ id: id2, ...this.releasePaymentState(id2) }));
   }
   async recoverReleaseKey(order2, newKey, proof, fulfillment) {
     const grant = this.settledReleaseGrant(order2.id);
@@ -21291,6 +21381,38 @@ var metadata = parseAbi(["function decimals() view returns (uint8)"]);
 var inField = (value) => value >= 0n && value < r;
 var modulo = (value) => (value % r + r) % r;
 var nonceLimit = 1n << 128n;
+function paymentError(code, message, status = 422, receipt) {
+  return Object.assign(new Error(message), { code, status, publicMessage: message, ...receipt ? { receipt } : {} });
+}
+function receiptEvidence(receipt, finalized, canonical) {
+  return {
+    transaction: receipt.transactionHash,
+    block: String(receipt.blockNumber),
+    blockHash: receipt.blockHash,
+    receiptStatus: receipt.status,
+    ...typeof finalized?.number === "bigint" ? { finalizedBlock: String(finalized.number) } : {},
+    finalized: typeof finalized?.number === "bigint" && receipt.blockNumber <= finalized.number,
+    ...canonical === void 0 ? {} : { canonical }
+  };
+}
+function rpcPaymentError(error) {
+  if (error?.name === "TransactionReceiptNotFoundError") {
+    return paymentError("PAYMENT_PENDING", "Payment receipt is pending. Continue the original transaction.", 409);
+  }
+  for (let current = error, depth = 0; current && depth < 8; current = current.cause, depth++) {
+    if (["TimeoutError", "AbortError", "WaitForTransactionReceiptTimeoutError"].includes(current.name) || ["ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT"].includes(current.code)) {
+      return paymentError("PAYMENT_RPC_TIMEOUT", "Payment RPC timed out. Continue the original transaction.", 504);
+    }
+  }
+  return paymentError("PAYMENT_RPC_UNAVAILABLE", "Payment RPC is unavailable. Continue the original transaction.", 503);
+}
+async function paymentRpc(action) {
+  try {
+    return await action();
+  } catch (error) {
+    throw rpcPaymentError(error);
+  }
+}
 function privateTransferAddress(scalar) {
   const publicKey = mulPointEscalar(Base8, scalar);
   const packed = Buffer.from(packPoint(publicKey).toString(16).padStart(64, "0"), "hex");
@@ -21307,7 +21429,7 @@ function verifyOutput({ ecdhPublicKey, encryptionNonce, encryptedValues, outputs
   const tag = (0, import_poseidon4.poseidon4)([initial[0], ...encrypted.slice(0, 3)], 4)[1];
   const commitment = (0, import_poseidon4.poseidon4)([amount, salt, ...mulPointEscalar(Base8, scalar)]);
   if (padding !== 0n || tag !== encrypted[3] || amount !== expected || commitment !== outputs[position]) {
-    throw new Error("CypherOS payment output does not match recipient and amount");
+    throw paymentError("PAYMENT_AMOUNT_MISMATCH", "CypherOS payment output does not match recipient and amount");
   }
   return "0x" + commitment.toString(16).padStart(64, "0");
 }
@@ -21325,76 +21447,118 @@ async function attestPayment(seller, order2, transaction, position, client = cre
   if (!/^0x[0-9a-f]{64}$/.test(transaction) || position !== void 0 && (!Number.isSafeInteger(position) || position < 0)) {
     throw new Error("Invalid CypherOS transaction or output index");
   }
-  const [chainId, txReceipt, finalized] = await Promise.all([
-    client.getChainId(),
-    client.getTransactionReceipt({ hash: transaction }),
-    client.getBlock({ blockTag: "finalized" })
-  ]);
-  if (String(chainId) !== payment.network || txReceipt.status !== "success" || txReceipt.transactionHash !== transaction || !finalized.number || txReceipt.blockNumber > finalized.number || txReceipt.blockNumber < BigInt(payment.firstBlock)) {
-    throw new Error("CypherOS payment is not a finalized successful testnet transaction in this experiment");
+  const chainId = await paymentRpc(() => client.getChainId());
+  if (String(chainId) !== payment.network) throw paymentError("PAYMENT_CHAIN_MISMATCH", "Payment RPC must use Injective EVM chain 1439.");
+  const txReceipt = await paymentRpc(() => client.getTransactionReceipt({ hash: transaction }));
+  if (txReceipt.transactionHash !== transaction) {
+    throw paymentError(
+      "PAYMENT_HASH_MISMATCH",
+      "Payment receipt transaction hash mismatch.",
+      422,
+      receiptEvidence(txReceipt)
+    );
   }
-  const block = await client.getBlock({ blockNumber: txReceipt.blockNumber });
-  if (block.hash !== txReceipt.blockHash) throw new Error("CypherOS receipt block is no longer canonical");
-  const matches = [];
-  for (const log2 of txReceipt.logs) {
-    if (log2.address.toLowerCase() !== payment.pool) continue;
-    try {
-      const { args: args2 } = decodeEventLog({ abi: events, data: log2.data, topics: log2.topics });
-      matches.push({ log: log2, args: args2 });
-    } catch {
+  let finalized;
+  try {
+    finalized = await paymentRpc(() => client.getBlock({ blockTag: "finalized" }));
+  } catch (error) {
+    error.receipt = receiptEvidence(txReceipt);
+    throw error;
+  }
+  const observedReceipt = receiptEvidence(txReceipt, finalized);
+  if (typeof finalized.number !== "bigint" || txReceipt.blockNumber > finalized.number) {
+    throw paymentError("PAYMENT_UNFINALIZED", "CypherOS payment is not a finalized successful testnet transaction yet. Continue the original transaction.", 409, observedReceipt);
+  }
+  if (txReceipt.blockNumber < BigInt(payment.firstBlock)) {
+    throw paymentError("PAYMENT_BLOCK_MISMATCH", "Payment predates this Release payment configuration.", 422, observedReceipt);
+  }
+  let block;
+  try {
+    block = await paymentRpc(() => client.getBlock({ blockNumber: txReceipt.blockNumber }));
+  } catch (error) {
+    error.receipt = observedReceipt;
+    throw error;
+  }
+  if (block.hash !== txReceipt.blockHash) {
+    throw paymentError(
+      "PAYMENT_REORG",
+      "CypherOS receipt block is no longer canonical",
+      409,
+      { ...observedReceipt, canonical: false }
+    );
+  }
+  const confirmedReceipt = { ...observedReceipt, finalized: true, canonical: true };
+  if (txReceipt.status !== "success") {
+    throw paymentError("PAYMENT_REVERTED", "Payment transaction reverted. Continue the original order.", 422, confirmedReceipt);
+  }
+  try {
+    const matches = [];
+    for (const log2 of txReceipt.logs) {
+      if (log2.address.toLowerCase() !== payment.pool) continue;
+      try {
+        const { args: args2 } = decodeEventLog({ abi: events, data: log2.data, topics: log2.topics });
+        matches.push({ log: log2, args: args2 });
+      } catch {
+      }
     }
-  }
-  if (matches.length !== 1) throw new Error("Expected one CypherOS transfer event");
-  if (payment.currency !== void 0) {
-    const asset = paymentAsset(payment);
-    const [poolDecimals, assetDecimals] = await Promise.all([asset.pool, asset.asset].map((address4) => client.readContract({
-      address: address4,
-      abi: metadata,
-      functionName: "decimals",
-      blockNumber: txReceipt.blockNumber
-    })));
-    if (poolDecimals !== asset.poolDecimals || assetDecimals !== asset.assetDecimals) {
-      throw new Error("CypherOS pool or underlying asset precision changed");
+    if (matches.length !== 1) throw paymentError("PAYMENT_EVENT_MISMATCH", "Expected one CypherOS transfer event");
+    if (payment.currency !== void 0) {
+      const asset = paymentAsset(payment);
+      const [poolDecimals, assetDecimals] = await Promise.all([asset.pool, asset.asset].map((address4) => paymentRpc(() => client.readContract({
+        address: address4,
+        abi: metadata,
+        functionName: "decimals",
+        blockNumber: txReceipt.blockNumber
+      }))));
+      if (poolDecimals !== asset.poolDecimals || assetDecimals !== asset.assetDecimals) {
+        throw new Error("CypherOS pool or underlying asset precision changed");
+      }
     }
-  }
-  const [{ log, args }] = matches;
-  if (args.outputs.length > 10) throw new Error("Unexpected number of CypherOS outputs");
-  const candidates = position === void 0 ? Array.from({ length: args.outputs.length }, (_, index3) => index3) : [position];
-  const verifiedOutputs = [];
-  for (const outputIndex2 of candidates) {
-    if (outputIndex2 >= args.outputs.length) continue;
-    try {
-      verifiedOutputs.push({ outputIndex: outputIndex2, commitment: verifyOutput(args, outputIndex2, scalar, BigInt(order2.amount)) });
-    } catch (error) {
-      if (position !== void 0) throw error;
+    const [{ log, args }] = matches;
+    if (args.outputs.length > 10) throw new Error("Unexpected number of CypherOS outputs");
+    const candidates = position === void 0 ? Array.from({ length: args.outputs.length }, (_, index3) => index3) : [position];
+    const verifiedOutputs = [];
+    for (const outputIndex2 of candidates) {
+      if (outputIndex2 >= args.outputs.length) continue;
+      try {
+        verifiedOutputs.push({ outputIndex: outputIndex2, commitment: verifyOutput(args, outputIndex2, scalar, BigInt(order2.amount)) });
+      } catch (error) {
+        if (position !== void 0) throw error;
+      }
     }
+    if (verifiedOutputs.length !== 1) {
+      throw paymentError("PAYMENT_AMOUNT_MISMATCH", "CypherOS transaction must contain exactly one output matching this order recipient and amount");
+    }
+    const [{ outputIndex, commitment }] = verifiedOutputs;
+    const receipt = {
+      orderId: order2.id,
+      reference: order2.reference,
+      buyer: order2.buyer,
+      resource: order2.resource,
+      digest: order2.digest,
+      recipient: order2.recipient,
+      network: order2.network,
+      pool: order2.pool,
+      asset: order2.asset,
+      amount: order2.amount,
+      ...denomination(payment),
+      commitment,
+      transaction,
+      block: String(txReceipt.blockNumber),
+      blockHash: txReceipt.blockHash,
+      finalizedBlock: String(finalized.number),
+      receiptStatus: txReceipt.status,
+      canonical: true,
+      logIndex: String(log.logIndex),
+      outputIndex: String(outputIndex)
+    };
+    validateAttestation(receipt);
+    const signature = await issuer.signMessage({ message: paymentMessage(profile, receipt) });
+    return { receipt, signature };
+  } catch (error) {
+    error.receipt ??= confirmedReceipt;
+    throw error;
   }
-  if (verifiedOutputs.length !== 1) {
-    throw new Error("CypherOS transaction must contain exactly one output matching this order");
-  }
-  const [{ outputIndex, commitment }] = verifiedOutputs;
-  const receipt = {
-    orderId: order2.id,
-    reference: order2.reference,
-    buyer: order2.buyer,
-    resource: order2.resource,
-    digest: order2.digest,
-    recipient: order2.recipient,
-    network: order2.network,
-    pool: order2.pool,
-    asset: order2.asset,
-    amount: order2.amount,
-    ...denomination(payment),
-    commitment,
-    transaction,
-    block: String(txReceipt.blockNumber),
-    blockHash: txReceipt.blockHash,
-    logIndex: String(log.logIndex),
-    outputIndex: String(outputIndex)
-  };
-  validateAttestation(receipt);
-  const signature = await issuer.signMessage({ message: paymentMessage(profile, receipt) });
-  return { receipt, signature };
 }
 
 // ../contracts/evm-v5-cypheros/web/experiments/suite-v5/publisher.mjs
@@ -21474,6 +21638,14 @@ var ChallengeStore = class {
   }
 };
 function send(res, payload, status = 200, type = "application/json") {
+  if (type === "application/json" && status >= 400) {
+    payload = {
+      ...payload,
+      code: payload.code ?? (status === 403 ? "ACCESS_DENIED" : status === 404 ? "RELEASE_NOT_FOUND" : "REQUEST_FAILED"),
+      stage: res.stage ?? "authorization",
+      requestId: res.requestId
+    };
+  }
   res.writeHead(status, {
     "Content-Type": type,
     "Cache-Control": "no-store",
@@ -21661,18 +21833,19 @@ async function start(directory, config, {
     const checks = await health;
     return { ok: Object.values(checks).every(Boolean), checks };
   }
-  const handle = async (req, res) => {
+  const handleRequest = async (req, res) => {
     const url = new URL(req.url, origin);
     const { pathname } = url;
     const requestOrigin = req.headers.origin;
     if (req.headers.host !== origin.host || requestOrigin && requestOrigin !== origin.origin && requestOrigin !== webOrigin) {
-      return send(res, { error: "Invalid origin" }, 403);
+      return send(res, { code: "ORIGIN_DENIED", error: "Invalid origin" }, 403);
     }
     if (webOrigin) res.setHeader("Vary", "Origin");
     if (requestOrigin) {
       res.setHeader("Access-Control-Allow-Origin", requestOrigin);
       res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Request-ID");
+      res.setHeader("Access-Control-Expose-Headers", "X-Request-ID");
       res.setHeader("Access-Control-Max-Age", "600");
     }
     if (req.method === "OPTIONS") {
@@ -21723,7 +21896,8 @@ async function start(directory, config, {
         if (paidRelease) return send(res, { error: "Use the buyer-signed fixed Release settlement flow" }, 404);
         return send(res, await orders.redeemCypherOS(input.receipt, input.signature, void 0, input.fulfillment));
       }
-      if (pathname === "/api/settle-cypheros") {
+      if (pathname === "/api/settle-cypheros" || pathname === "/api/payment-submitted") {
+        res.stage = "payment-verification";
         if (!paidRelease) return send(res, { error: "Fixed Release payments are disabled" }, 404);
         const { orderId, transaction, signature } = input;
         if (typeof orderId !== "string" || !releaseOrderID.test(orderId) || typeof transaction !== "string" || !/^0x[0-9a-f]{64}$/.test(transaction) || typeof signature !== "string") return send(res, { error: "Invalid settlement request" }, 400);
@@ -21731,7 +21905,24 @@ async function start(directory, config, {
         if ((await recoverMessageAddress({ message: settlementMessage(profile, order2, transaction), signature })).toLowerCase() !== order2.buyer) return send(res, { error: "Settlement wallet signature is invalid" }, 403);
         const settled = orders.settledReleaseGrant(order2.id, transaction);
         if (settled) return send(res, settled);
-        const attestation = await paymentVerifier(seller, { ...order2, ...denomination(payment) }, transaction);
+        orders.recordReleasePayment(order2.id, transaction, "submitted");
+        if (pathname === "/api/payment-submitted") return send(res, orders.releasePaymentState(order2.id));
+        let attestation;
+        try {
+          attestation = await paymentVerifier(seller, { ...order2, ...denomination(payment) }, transaction);
+        } catch (error) {
+          const paymentStatus = error.code === "PAYMENT_REVERTED" ? "reverted" : ["PAYMENT_AMOUNT_MISMATCH", "PAYMENT_EVENT_MISMATCH"].includes(error.code) ? "rejected" : "pending";
+          orders.recordReleasePayment(
+            order2.id,
+            transaction,
+            paymentStatus,
+            error.code ?? "PAYMENT_VERIFICATION_FAILED",
+            error.receipt
+          );
+          throw error;
+        }
+        orders.recordReleasePayment(order2.id, transaction, "confirmed", void 0, attestation.receipt);
+        res.stage = "grant-issuance";
         const fulfillment = await wrapReleaseOrder(seller, order2, { originalOrigin });
         await orders.redeemCypherOS(attestation.receipt, attestation.signature, void 0, fulfillment);
         return send(res, orders.settledReleaseGrant(order2.id, transaction));
@@ -21912,12 +22103,18 @@ async function start(directory, config, {
     }
     return send(res, { error: "Not found" }, 404);
   };
-  const server = listen ? httpServer((req, res) => {
-    handle(req, res).catch((error) => {
-      if (!res.headersSent) send(res, { error: error.message }, 400);
-      else res.destroy();
-    });
-  }) : null;
+  const handle = async (req, res) => {
+    res.requestId = req.requestId ?? randomUUID2();
+    res.stage = "authorization";
+    res.setHeader("X-Request-ID", res.requestId);
+    try {
+      return await handleRequest(req, res);
+    } catch (error) {
+      if (res.headersSent) return res.destroy();
+      return send(res, { code: error.code ?? "REQUEST_FAILED", error: error.publicMessage ?? (error.code ? "Payment verification could not complete. Continue the original order." : error.message) }, error.status ?? 400);
+    }
+  };
+  const server = listen ? httpServer(handle) : null;
   if (server) {
     await new Promise((resolve, reject) => {
       server.once("error", reject);

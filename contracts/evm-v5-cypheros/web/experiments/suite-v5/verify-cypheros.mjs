@@ -13,6 +13,43 @@ const inField = (value) => value >= 0n && value < r;
 const modulo = (value) => ((value % r) + r) % r;
 const nonceLimit = 1n << 128n;
 
+function paymentError(code, message, status = 422, receipt) {
+  return Object.assign(new Error(message), { code, status, publicMessage: message, ...(receipt ? { receipt } : {}) });
+}
+
+function receiptEvidence(receipt, finalized, canonical) {
+  return {
+    transaction: receipt.transactionHash,
+    block: String(receipt.blockNumber),
+    blockHash: receipt.blockHash,
+    receiptStatus: receipt.status,
+    ...(typeof finalized?.number === 'bigint' ? { finalizedBlock: String(finalized.number) } : {}),
+    finalized: typeof finalized?.number === 'bigint' && receipt.blockNumber <= finalized.number,
+    ...(canonical === undefined ? {} : { canonical }),
+  };
+}
+
+function rpcPaymentError(error) {
+  if (error?.name === 'TransactionReceiptNotFoundError') {
+    return paymentError('PAYMENT_PENDING', 'Payment receipt is pending. Continue the original transaction.', 409);
+  }
+  for (let current = error, depth = 0; current && depth < 8; current = current.cause, depth++) {
+    if (['TimeoutError', 'AbortError', 'WaitForTransactionReceiptTimeoutError'].includes(current.name) ||
+        ['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT'].includes(current.code)) {
+      return paymentError('PAYMENT_RPC_TIMEOUT', 'Payment RPC timed out. Continue the original transaction.', 504);
+    }
+  }
+  return paymentError('PAYMENT_RPC_UNAVAILABLE', 'Payment RPC is unavailable. Continue the original transaction.', 503);
+}
+
+async function paymentRpc(action) {
+  try {
+    return await action();
+  } catch (error) {
+    throw rpcPaymentError(error);
+  }
+}
+
 export function privateTransferAddress(scalar) {
   const publicKey = mulPointEscalar(Base8, scalar);
   const packed = Buffer.from(packPoint(publicKey).toString(16).padStart(64, '0'), 'hex');
@@ -31,7 +68,7 @@ function verifyOutput({ ecdhPublicKey, encryptionNonce, encryptedValues, outputs
   const tag = poseidon4([initial[0], ...encrypted.slice(0, 3)], 4)[1];
   const commitment = poseidon4([amount, salt, ...mulPointEscalar(Base8, scalar)]);
   if (padding !== 0n || tag !== encrypted[3] || amount !== expected || commitment !== outputs[position]) {
-    throw new Error('CypherOS payment output does not match recipient and amount');
+    throw paymentError('PAYMENT_AMOUNT_MISMATCH', 'CypherOS payment output does not match recipient and amount');
   }
   return '0x' + commitment.toString(16).padStart(64, '0');
 }
@@ -56,16 +93,44 @@ export async function attestPayment(seller, order, transaction, position,
       (position !== undefined && (!Number.isSafeInteger(position) || position < 0))) {
     throw new Error('Invalid CypherOS transaction or output index');
   }
-  const [chainId, txReceipt, finalized] = await Promise.all([
-    client.getChainId(), client.getTransactionReceipt({ hash: transaction }), client.getBlock({ blockTag: 'finalized' }),
-  ]);
-  if (String(chainId) !== payment.network || txReceipt.status !== 'success' || txReceipt.transactionHash !== transaction ||
-      !finalized.number || txReceipt.blockNumber > finalized.number || txReceipt.blockNumber < BigInt(payment.firstBlock)) {
-    throw new Error('CypherOS payment is not a finalized successful testnet transaction in this experiment');
+  const chainId = await paymentRpc(() => client.getChainId());
+  if (String(chainId) !== payment.network) throw paymentError('PAYMENT_CHAIN_MISMATCH', 'Payment RPC must use Injective EVM chain 1439.');
+  const txReceipt = await paymentRpc(() => client.getTransactionReceipt({ hash: transaction }));
+  if (txReceipt.transactionHash !== transaction) {
+    throw paymentError('PAYMENT_HASH_MISMATCH', 'Payment receipt transaction hash mismatch.', 422,
+      receiptEvidence(txReceipt));
   }
-  const block = await client.getBlock({ blockNumber: txReceipt.blockNumber });
-  if (block.hash !== txReceipt.blockHash) throw new Error('CypherOS receipt block is no longer canonical');
+  let finalized;
+  try {
+    finalized = await paymentRpc(() => client.getBlock({ blockTag: 'finalized' }));
+  } catch (error) {
+    error.receipt = receiptEvidence(txReceipt);
+    throw error;
+  }
+  const observedReceipt = receiptEvidence(txReceipt, finalized);
+  if (typeof finalized.number !== 'bigint' || txReceipt.blockNumber > finalized.number) {
+    throw paymentError('PAYMENT_UNFINALIZED', 'CypherOS payment is not a finalized successful testnet transaction yet. Continue the original transaction.', 409, observedReceipt);
+  }
+  if (txReceipt.blockNumber < BigInt(payment.firstBlock)) {
+    throw paymentError('PAYMENT_BLOCK_MISMATCH', 'Payment predates this Release payment configuration.', 422, observedReceipt);
+  }
+  let block;
+  try {
+    block = await paymentRpc(() => client.getBlock({ blockNumber: txReceipt.blockNumber }));
+  } catch (error) {
+    error.receipt = observedReceipt;
+    throw error;
+  }
+  if (block.hash !== txReceipt.blockHash) {
+    throw paymentError('PAYMENT_REORG', 'CypherOS receipt block is no longer canonical', 409,
+      { ...observedReceipt, canonical: false });
+  }
+  const confirmedReceipt = { ...observedReceipt, finalized: true, canonical: true };
+  if (txReceipt.status !== 'success') {
+    throw paymentError('PAYMENT_REVERTED', 'Payment transaction reverted. Continue the original order.', 422, confirmedReceipt);
+  }
 
+  try {
   const matches = [];
   for (const log of txReceipt.logs) {
     if (log.address.toLowerCase() !== payment.pool) continue;
@@ -74,12 +139,12 @@ export async function attestPayment(seller, order, transaction, position,
       matches.push({ log, args });
     } catch {} // The pool may emit other events in the same transaction.
   }
-  if (matches.length !== 1) throw new Error('Expected one CypherOS transfer event');
+  if (matches.length !== 1) throw paymentError('PAYMENT_EVENT_MISMATCH', 'Expected one CypherOS transfer event');
   if (payment.currency !== undefined) {
     const asset = paymentAsset(payment);
-    const [poolDecimals, assetDecimals] = await Promise.all([asset.pool, asset.asset].map(address => client.readContract({
+    const [poolDecimals, assetDecimals] = await Promise.all([asset.pool, asset.asset].map(address => paymentRpc(() => client.readContract({
       address, abi: metadata, functionName: 'decimals', blockNumber: txReceipt.blockNumber,
-    })));
+    }))));
     if (poolDecimals !== asset.poolDecimals || assetDecimals !== asset.assetDecimals) {
       throw new Error('CypherOS pool or underlying asset precision changed');
     }
@@ -99,7 +164,7 @@ export async function attestPayment(seller, order, transaction, position,
     }
   }
   if (verifiedOutputs.length !== 1) {
-    throw new Error('CypherOS transaction must contain exactly one output matching this order');
+    throw paymentError('PAYMENT_AMOUNT_MISMATCH', 'CypherOS transaction must contain exactly one output matching this order recipient and amount');
   }
   const [{ outputIndex, commitment }] = verifiedOutputs;
   const receipt = {
@@ -107,9 +172,14 @@ export async function attestPayment(seller, order, transaction, position,
     recipient: order.recipient, network: order.network, pool: order.pool, asset: order.asset, amount: order.amount,
     ...denomination(payment),
     commitment, transaction, block: String(txReceipt.blockNumber), blockHash: txReceipt.blockHash,
+    finalizedBlock: String(finalized.number), receiptStatus: txReceipt.status, canonical: true,
     logIndex: String(log.logIndex), outputIndex: String(outputIndex),
   };
   validateAttestation(receipt);
   const signature = await issuer.signMessage({ message: paymentMessage(profile, receipt) });
   return { receipt, signature };
+  } catch (error) {
+    error.receipt ??= confirmedReceipt;
+    throw error;
+  }
 }
