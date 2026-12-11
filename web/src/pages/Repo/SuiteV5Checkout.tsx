@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, CloudDownload, KeyRound, WalletCards } from "lucide-react";
-import { stringToHex } from "viem";
+import { formatUnits, stringToHex } from "viem";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -26,7 +26,11 @@ import { ReleaseIssue, releaseStep } from "../../../../contracts/evm-v5-cypheros
 import { connectedReleaseSigner } from "../../../../contracts/evm-v5-cypheros/web/experiments/suite-v5/wallet-browser.mjs";
 import { archiveFileFormat, SuiteV5ReceiptButton } from "./SuiteV5Receipt";
 
-type Release = Parameters<typeof createReleaseCheckout>[0]["release"];
+type Release = Parameters<typeof createReleaseCheckout>[0]["release"] & {
+  amount: string;
+  currency: string;
+  assetDecimals: number;
+};
 type Checkout = ReturnType<typeof createReleaseCheckout>;
 type Check = () => void;
 type Action = (flow: Checkout, wallet: ReleaseSigner, check: Check) => Promise<void>;
@@ -149,6 +153,7 @@ export function SuiteV5Checkout({ profile, release, evmExplorer, evmRpc, renderP
   evmRpc: string;
   renderPage: (actions: ReactNode, archive: VerifiedReleaseArchive | null, paid: boolean) => ReactNode;
 }) {
+  const releasePrice = `${formatUnits(BigInt(release.amount), release.assetDecimals)} ${release.currency}`;
   const { connected, provider, connecting, cancelWalletConnect, disconnect } = useWallet();
   const account = connected?.ethAddress.toLowerCase();
   const chain = connected?.chainId;
@@ -564,7 +569,7 @@ export function SuiteV5Checkout({ profile, release, evmExplorer, evmRpc, renderP
       <DialogContent className="suite-v5-checkout-popup sm:max-w-xl" showCloseButton={false} initialFocus={closeButton}>
         <DialogHeader className="suite-v5-checkout-header">
           <DialogTitle className="text-lg leading-snug">{chooseWallet ? "选择付款钱包" : "Injective CypherOS Payment System"}</DialogTitle>
-          <DialogDescription>Release · 0.1 WINJ</DialogDescription>
+          <DialogDescription>Release · {releasePrice}</DialogDescription>
           <DialogClose className="suite-v5-dialog-close" render={<Button ref={closeButton} variant="ghost" size="icon-sm" aria-label="关闭付款弹窗" />}>×</DialogClose>
         </DialogHeader>
         <div className="suite-v5-checkout-body">
@@ -600,7 +605,8 @@ export function SuiteV5Checkout({ profile, release, evmExplorer, evmRpc, renderP
               {(busy || restoring) && !confirmation && <Progress value={null} aria-label="付款流程进行中" className="suite-v5-progress" />}
               {download && <DownloadArea download={download} filename={release.filename} receipt={
                 paid && order?.receipt && <SuiteV5ReceiptButton key={order.id} files={download.files}
-                  order={{ ...order, receipt: order.receipt }} amount={release.amount} rpc={evmRpc}
+                  order={{ ...order, receipt: order.receipt }} amount={release.amount} currency={release.currency}
+                  assetDecimals={release.assetDecimals} rpc={evmRpc}
                   chainId={profile.chainId} explorer={evmExplorer} />
               } />}
 
@@ -611,7 +617,7 @@ export function SuiteV5Checkout({ profile, release, evmExplorer, evmRpc, renderP
                     <AlertDescription className="whitespace-pre-line">{confirmation}</AlertDescription>
                     {order?.recipient && <AlertDescription className="wrap-anywhere">CypherOS 私密收款地址 <code>{order.recipient}</code></AlertDescription>}
                   </Alert>
-                  <Button size="lg" onClick={() => confirm.current?.(true)}>确认支付 0.1 WINJ</Button>
+                  <Button size="lg" onClick={() => confirm.current?.(true)}>确认支付 {releasePrice}</Button>
                   <Button variant="ghost" onClick={() => confirm.current?.(false)}>取消本次付款</Button>
                 </div>
               ) : !provider || !account ? (
@@ -627,7 +633,7 @@ export function SuiteV5Checkout({ profile, release, evmExplorer, evmRpc, renderP
                   {paid && !download && <Button size="lg" disabled={busy} onClick={read}>重新读取</Button>}
                   {identity && !paid && !needRecovery && !download && (
                     <Button size="lg" disabled={busy || order?.status === "rejected"} onClick={payOrResume}>
-                      {busy ? "正在处理…" : waiting ? "查询原交易" : order ? "继续原订单" : "继续结账 · 0.1 WINJ"}
+                      {busy ? "正在处理…" : waiting ? "查询原交易" : order ? "继续原订单" : `继续结账 · ${releasePrice}`}
                     </Button>
                   )}
                   {lookupBeforeCheckout && (

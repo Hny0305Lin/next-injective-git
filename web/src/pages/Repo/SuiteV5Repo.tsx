@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { BookOpen, FileCode2, GitBranch, GitCommit, LockKeyhole, Tag } from "lucide-react";
+import { formatUnits } from "viem";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -13,6 +14,8 @@ import { SuiteV5Code } from "./SuiteV5Code";
 import { SuiteV5SampleReceiptButton } from "./SuiteV5Receipt";
 import { cypherosReleaseNotes } from "./cypheros-release-notes";
 import type { CheckoutProfile } from "../../../../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-checkout.mjs";
+// @ts-expect-error This existing JavaScript module does not publish a TypeScript declaration.
+import { paymentAsset, validAtomicAmount } from "../../../../contracts/evm-v5-cypheros/web/experiments/suite-v5/cypheros.mjs";
 import { fixedReleaseMessage, releaseRepositoryBinding, type ReleaseRepositoryBinding } from "../../../../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-publication.mjs";
 import "./suite-v5.css";
 
@@ -24,6 +27,12 @@ interface FixedReleaseCatalog {
   description?: string;
   filename: string;
   amount: string;
+  currency: string;
+  assetDecimals: number;
+  network: string;
+  pool: string;
+  asset: string;
+  poolDecimals: number;
   signature: `0x${string}`;
   binding: ReleaseRepositoryBinding;
 }
@@ -31,7 +40,6 @@ interface FixedReleaseCatalog {
 const siteOrigin = "https://www.igit.xyz";
 const releaseApiOrigin = siteOrigin;
 const releaseApiBase = "/api/suite-v5";
-const expectedPrice = "100000000000000000";
 const paymentSystemTitle = "Injective CypherOS Payment System";
 const legacyDemoTitle = /^Suite v5 demo\b/i;
 const legacyDemoDescription = /^A testnet release containing the single selected test file\.?$/i;
@@ -182,12 +190,16 @@ export default function SuiteV5Repo({ owner, repo }: { owner: string; repo: stri
           catalogResponse.json() as Promise<{ release?: FixedReleaseCatalog }>,
         ]);
         const listed = catalog.release;
+        if (listed?.kind === "fixed-release") {
+          if (!validAtomicAmount(listed.amount)) throw new Error("The Release price is invalid.");
+          paymentAsset(listed);
+        }
         if (!listed || serviceProfile.version !== 5 || serviceProfile.chainId !== 1439 ||
             serviceProfile.directory.toLowerCase() !== directory.toLowerCase() ||
             serviceProfile.origin !== releaseApiOrigin || serviceProfile.apiBase !== releaseApiBase ||
             serviceProfile.webOrigin !== siteOrigin ||
             !serviceProfile.cypherosTestnet || !/^https:\/\/[a-f0-9]{32}\.r2\.cloudflarestorage\.com$/.test(serviceProfile.objectOrigin) ||
-            listed.kind !== "fixed-release" || listed.amount !== expectedPrice ||
+            listed.kind !== "fixed-release" ||
             !/^[a-f0-9]{64}$/.test(listed.digest) || !/^[A-Za-z0-9._-]{1,100}$/.test(listed.filename) ||
             !/^0x[0-9a-f]{40}$/.test(serviceProfile.publisher) || !/^[a-f0-9]{32}$/.test(listed.resource) ||
             !matchesBinding(releaseRepositoryBinding(serviceProfile, listed.binding), resolved)) {
@@ -217,6 +229,7 @@ export default function SuiteV5Repo({ owner, repo }: { owner: string; repo: stri
   }
 
   const catalog = release?.catalog;
+  const price = catalog ? `${formatUnits(BigInt(catalog.amount), catalog.assetDecimals)} ${catalog.currency}` : "";
   const title = typeof catalog?.title === "string" ? catalog.title.trim() : "";
   const description = typeof catalog?.description === "string" ? catalog.description : "";
   const siteNotes = catalog?.resource === cypherosReleaseNotes.resource ? cypherosReleaseNotes.markdown : "";
@@ -232,11 +245,12 @@ export default function SuiteV5Repo({ owner, repo }: { owner: string; repo: stri
             {!archive && (
               <span className="suite-v5-access-label">
                 <Tag size={15} aria-hidden />
-                Fixed Release · 0.1 WINJ
+                Fixed Release · {price}
               </span>
             )}
             <div className="suite-v5-purchase-action">
-              {isDemo && !paid && <SuiteV5SampleReceiptButton amount={release.catalog.amount} explorer={profile.evmExplorer} />}
+              {isDemo && !paid && <SuiteV5SampleReceiptButton amount={release.catalog.amount} currency={release.catalog.currency}
+                assetDecimals={release.catalog.assetDecimals} explorer={profile.evmExplorer} />}
               {actions}
             </div>
           </div>

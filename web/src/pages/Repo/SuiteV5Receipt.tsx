@@ -71,7 +71,7 @@ function readPaymentMetadata(rpc: string, chainId: number, receipt: ReceiptOrder
   });
 }
 
-function SuiteV5ReceiptSheet({ sheetRef, width, a4, files, order, explorer, amount, payment, meme, sample }: {
+function SuiteV5ReceiptSheet({ sheetRef, width, a4, files, order, explorer, amount, currency, assetDecimals, payment, meme, sample }: {
   sheetRef?: React.Ref<HTMLElement>;
   width: number;
   a4: boolean;
@@ -79,6 +79,8 @@ function SuiteV5ReceiptSheet({ sheetRef, width, a4, files, order, explorer, amou
   order: ReceiptOrder;
   explorer: string;
   amount: bigint;
+  currency: string;
+  assetDecimals: number;
   payment: PaymentMetadata;
   meme: string;
   sample: boolean;
@@ -141,16 +143,16 @@ function SuiteV5ReceiptSheet({ sheetRef, width, a4, files, order, explorer, amou
             <div className="suite-receipt-payment">
               <img src={meme} alt="" />
               <dl className="suite-receipt-amounts">
-                <div><dt>Transfer amount</dt><dd>{formatUnits(amount, 18)} WINJ</dd></div>
+                <div><dt>Transfer amount</dt><dd>{formatUnits(amount, assetDecimals)} {currency}</dd></div>
                 <div><dt>INJ network fee</dt><dd>{fee === undefined ? "Unavailable" : <>{formatReceiptInj(fee)} <small>INJ</small></>}</dd></div>
-                <div className="suite-receipt-total">
+                {currency === "WINJ" && assetDecimals === 18 && <div className="suite-receipt-total">
                   <dt>Total</dt>
                   <dd>{fee === undefined ? "Unavailable" : <>{formatReceiptInj(amount + fee)} <small>INJ</small></>}</dd>
                   {!a4 && <dd className="suite-receipt-conversion">1 WINJ = 1 INJ</dd>}
-                </div>
+                </div>}
               </dl>
             </div>
-            {a4 && <p className="suite-receipt-note">1 WINJ = 1 INJ</p>}
+            {a4 && currency === "WINJ" && assetDecimals === 18 && <p className="suite-receipt-note">1 WINJ = 1 INJ</p>}
           </div>
         </section>
 
@@ -187,15 +189,19 @@ function SuiteV5ReceiptSheet({ sheetRef, width, a4, files, order, explorer, amou
   );
 }
 
-export function SuiteV5SampleReceiptButton({ amount, explorer }: { amount: string; explorer: string }) {
+export function SuiteV5SampleReceiptButton({ amount, currency, assetDecimals, explorer }: {
+  amount: string; currency: string; assetDecimals: number; explorer: string;
+}) {
   return <SuiteV5ReceiptButton files={sampleFiles} order={sampleOrder} amount={amount} explorer={explorer}
-    sampleMetadata={samplePayment} />;
+    currency={currency} assetDecimals={assetDecimals} sampleMetadata={samplePayment} />;
 }
 
-export function SuiteV5ReceiptButton({ files, order, amount, rpc, chainId, explorer, sampleMetadata }: {
+export function SuiteV5ReceiptButton({ files, order, amount, currency, assetDecimals, rpc, chainId, explorer, sampleMetadata }: {
   files: ReceiptFile[];
   order: ReceiptOrder;
   amount: string;
+  currency: string;
+  assetDecimals: number;
   explorer: string;
 } & ({ rpc: string; chainId: number; sampleMetadata?: never } | { sampleMetadata: PaymentMetadata; rpc?: never; chainId?: never })) {
   const [open, setOpen] = useState(false);
@@ -296,7 +302,7 @@ export function SuiteV5ReceiptButton({ files, order, amount, rpc, chainId, explo
             paddingBlock: a4 ? `${receiptA4.margin}mm` : undefined,
             zoom,
           }}>
-            <SuiteV5ReceiptSheet sheetRef={sheet} {...{ width, a4, files, order, explorer, meme, sample }}
+            <SuiteV5ReceiptSheet sheetRef={sheet} {...{ width, a4, files, order, explorer, meme, sample, currency, assetDecimals }}
               amount={BigInt(amount)} payment={payment ?? {}} />
           </div>
         </div>

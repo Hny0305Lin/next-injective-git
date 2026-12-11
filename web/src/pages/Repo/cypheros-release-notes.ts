@@ -1,11 +1,11 @@
 // Bind the site-authored notes to the published Release resource.
 export const cypherosReleaseNotes = {
   resource: "744efe4cffad8e777facfcaf24c95e4d",
-  markdown: `本次发布开放 Injective EVM 测试网（链 ID **1439**）上的加密归档购买流程。使用 **0.1 WINJ** 通过 CypherOS 完成付款后，可用原钱包签名解锁并下载本次发布的归档。
+  markdown: `本次发布开放 Injective EVM 测试网（链 ID **1439**）上的加密归档购买流程。通过 CypherOS 完成付款后，可用原钱包签名解锁并下载本次发布的归档。
 
 #### 本次发布
 
-- **私密结账**。页面会先查询可用的 CypherOS 私密余额。余额不足时，按提示补足所需的 WINJ。视钱包余额和授权状态，可能需要确认包装 INJ、代币授权和入池。
+- **私密结账**。页面会先查询可用的 CypherOS 私密余额。余额不足时，按提示补足所需的付款资产。视钱包余额和授权状态，可能需要确认包装 INJ、代币授权和入池。
 - **下载前校验**。付款经链上核验后，浏览器验签并解密归档，校验归档与文件清单，再开放下载。下载详情会显示归档大小、包内文件清单和 SHA-256 摘要。
 - **订单与回执**。订单详情可查看订单号、付款状态和已登记的交易。交易确认后，可打开链上回执查看对应交易及区块。
 

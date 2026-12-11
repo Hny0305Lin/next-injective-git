@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { encodeAbiParameters, encodeEventTopics, keccak256, parseAbiItem, stringToHex, toFunctionSelector, toHex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { cypherosAssets } from "../../contracts/evm-v5-cypheros/web/experiments/suite-v5/cypheros.mjs";
 import { fixedReleaseMessage, releaseRepositoryBinding } from "../../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-publication.mjs";
 import { encryptionIdentity } from "../../contracts/evm-v5-cypheros/web/experiments/suite-v5/release-checkout.mjs";
 
@@ -250,9 +251,13 @@ async function mockOrders(page: Page, release: () => ReturnType<typeof publicati
   const requests: string[] = [];
   const state = { key: "", status: "" as "" | "pending" | "submitted" | "settled", pending: false, failRecovery: false };
   const grant = { grantId: "fixture-grant", receipt: { transaction: originalTransaction, block: "256" } };
+  const orderPayment = () => {
+    const { network, amount, currency, assetDecimals, poolDecimals, pool, asset } = release().catalog;
+    return { network, amount, currency, assetDecimals, poolDecimals, pool, asset };
+  };
   const order = () => ({
     id: orderId, status: state.status, buyer, recipient: "a".repeat(64), publicKey: state.key,
-    resource: release().catalog.resource, digest: release().catalog.digest, ...payment,
+    resource: release().catalog.resource, digest: release().catalog.digest, ...orderPayment(),
     ...(state.status === "submitted" && { transaction: originalTransaction }),
     ...(state.status === "settled" && grant),
   });
@@ -317,13 +322,14 @@ const buttonSize = (button: Locator) => button.evaluate(node => {
   return { width, height };
 });
 
-async function openCheckout(page: Page) {
+async function openCheckout(page: Page, expectedPrice = "0.1 WINJ") {
   await page.goto(repositoryUrl);
+  await expect(page.locator(".suite-v5-access-label")).toHaveText(`Fixed Release · ${expectedPrice}`);
   await purchaseTrigger(page).click();
   const dialog = dialogFor(page);
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("heading", { level: 2 })).toHaveText("Injective CypherOS Payment System");
-  await expect(dialog.getByText("Release · 0.1 WINJ", { exact: true })).toBeVisible();
+  await expect(dialog.getByText(`Release · ${expectedPrice}`, { exact: true })).toBeVisible();
   return dialog;
 }
 
@@ -414,6 +420,44 @@ test("rejects an explicit unapproved Suite v5 directory", async ({ page }) => {
   await expect(page.getByRole("alert").filter({ hasText: "This Suite v5 Directory is not enabled for Injective Testnet." })).toBeVisible();
 });
 
+test("formats a different catalog amount using its currency and asset precision", async ({ page }) => {
+  const release = publication();
+  Object.assign(release.catalog, cypherosAssets.pUSDC, { amount: "250000" });
+  await mockRepository(page, () => release);
+  await mockRabby(page);
+  await mockPaymentModule(page);
+  await mockOrders(page, () => release);
+
+  await page.goto(repositoryUrl);
+  await expect(page.locator(".suite-v5-access-label")).toHaveText("Fixed Release · 0.25 pUSDC");
+  await page.getByRole("button", { name: "打印小票（样票）", exact: true }).click();
+  const sample = page.getByRole("dialog", { name: "打印小票（样票）" });
+  await expect(sample.getByText("0.25 pUSDC", { exact: true })).toBeVisible();
+  await sample.getByRole("button", { name: "关闭小票预览" }).click();
+
+  const dialog = await openCheckout(page, "0.25 pUSDC");
+  await dialog.getByRole("button", { name: "生成读取密钥" }).click();
+  const checkout = dialog.getByRole("button", { name: "继续结账 · 0.25 pUSDC" });
+  await expect(checkout).toBeVisible();
+  await checkout.click();
+  await expect(dialog.getByRole("button", { name: "确认支付 0.25 pUSDC" })).toBeVisible();
+  await dialog.getByRole("button", { name: "取消本次付款" }).click();
+});
+
+test("rejects malformed catalog amounts and unsupported asset precision", async ({ page }) => {
+  let release = publication();
+  await mockRepository(page, () => release);
+
+  release.catalog.amount = "0.1";
+  await page.goto(repositoryUrl);
+  await expect(page.locator(".suite-v5-error")).toContainText("The Release price is invalid.");
+
+  release = publication();
+  Object.assign(release.catalog, cypherosAssets.pUSDC, { assetDecimals: 18 });
+  await page.goto(repositoryUrl);
+  await expect(page.locator(".suite-v5-error")).toContainText("Invalid CypherOS testnet asset or precision");
+});
+
 test("prints a labeled sample invoice from the locked Suite v5 demo", async ({ page }) => {
   const release = publication();
   await mockRepository(page, () => release);
@@ -425,6 +469,7 @@ test("prints a labeled sample invoice from the locked Suite v5 demo", async ({ p
   const sample = page.getByRole("dialog", { name: "打印小票（样票）" });
   await expect(sample.getByText("Sample invoice · Sample file list")).toBeVisible();
   await expect(sample.getByText("Sample order", { exact: true })).toBeVisible();
+  await expect(sample.getByText("0.1 WINJ", { exact: true })).toBeVisible();
   await expect(sample.getByText("0.10074 INJ", { exact: true })).toBeVisible();
   await expect(sample.locator(".suite-receipt-payment img")).toHaveAttribute("src", "/injective-ninja/injminininja-45.png");
   await sample.getByRole("combobox", { name: "纸张", exact: true }).selectOption("a4");
