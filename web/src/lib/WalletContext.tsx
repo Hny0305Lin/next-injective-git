@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { loadConfig } from "./profile";
+import { CONFIG_CHANGED_EVENT, configuredSuiteDirectories, configForSuite, loadConfig } from "./profile";
 import { clearQueryCache } from "./repo-query-cache";
 import type { Eip1193 } from "./transport";
 import { formatWalletError, providerErrorCode } from "./errors";
@@ -17,9 +17,36 @@ import {
   cancelWalletConnectPairing,
   connectWalletConnect as startWalletConnect,
   disconnectWalletConnect,
+  disconnectWalletConnectByPrefix,
   restoreWalletConnect,
   walletConnectConfigured,
 } from "./walletconnect";
+import {
+  addWalletAuthorization,
+  cancelWalletFavorite as cancelFavoriteRecord,
+  cleanupExpiredWalletRecords,
+  loadSharedActiveWalletId,
+  loadUserProfile,
+  maskWalletAddress,
+  notifyUserProfileChanged,
+  recentAuthorizationCount,
+  saveSharedActiveWalletId,
+  subscribeUserProfile,
+  updateUserProfile,
+  updateWalletFavoriteStatus,
+  WALLET_RECORD_MAX_AGE_MS,
+  type UserProfile,
+  type WalletRecord,
+} from "./user-profile-wallets";
+import {
+  acquireWalletTransactionLock,
+  assertWalletAuthorized,
+  assertWalletAuthorizationCurrent,
+  clearWalletAuthorization,
+  invalidateWalletAuthorization,
+  registerWalletAuthorization,
+  WALLET_AUTHORIZATION_INVALIDATED_EVENT,
+} from "./wallet-authorization";
 
 export interface Connected {
   kind: "evm";
@@ -39,8 +66,10 @@ interface WalletState {
   balance: string;
   connecting: boolean;
   error: string;
-  connect: (walletId: string) => Promise<boolean>;
-  connectWalletConnect: () => Promise<boolean>;
+  notice: string;
+  connect: (walletId: string, selectedRecordId?: string) => Promise<boolean>;
+  connectWalletConnect: (selectedRecordId?: string) => Promise<boolean>;
+  reconnectWalletRecord: (recordId: string) => Promise<boolean>;
   walletConnectUri: string;
   walletConnectPairing: boolean;
   walletConnectConfigured: boolean;
@@ -48,14 +77,24 @@ interface WalletState {
   disconnect: () => void;
   refreshBalance: () => Promise<void>;
   walletModalOpen: boolean;
+  walletAuthorizationRequired: boolean;
   openWalletModal: () => void;
   closeWalletModal: () => void;
+  allowMultipleWallets: boolean;
+  setAllowMultipleWallets: (enabled: boolean) => Promise<void>;
+  walletRecords: WalletRecord[];
+  openWalletManager: () => void;
+  closeWalletManager: () => void;
+  walletManagerOpen: boolean;
+  removeWalletRecord: (recordId: string) => Promise<void>;
+  cancelWalletFavorite: (recordId: string) => Promise<void>;
 }
 
 interface WalletConnectResolution {
   walletId: typeof WALLETCONNECT_ID;
   provider: Eip1193;
   identity: { source: "walletconnect" };
+  storagePrefix: string;
 }
 
 type SessionResolution = ResolvedEvmProvider | WalletConnectResolution;
@@ -63,10 +102,14 @@ type SessionResolution = ResolvedEvmProvider | WalletConnectResolution;
 interface WalletSession {
   resolution: SessionResolution;
   connected: Connected;
+  recordId: string;
+  authorizedAt: number;
+  managed: boolean;
+  authorizationInvalidated: boolean;
+  blockReason: string;
 }
 
 const Ctx = createContext<WalletState | null>(null);
-const LS_PROVIDER = "igit-wallet-provider";
 
 function validEthAddress(value: unknown): value is string {
   return typeof value === "string" && /^0x[0-9a-fA-F]{40}$/.test(value);
@@ -74,8 +117,7 @@ function validEthAddress(value: unknown): value is string {
 
 function firstAccount(value: unknown): string | undefined {
   if (!Array.isArray(value)) return undefined;
-  const account = value.find(validEthAddress);
-  return account;
+  return value.find(validEthAddress);
 }
 
 function chainNumber(value: bigint | null): number | null {
@@ -113,32 +155,56 @@ export function listenWalletEvent(
   return () => undefined;
 }
 
+function recordMatches(record: WalletRecord, walletId: string, address: string): boolean {
+  const masked = maskWalletAddress(address);
+  return record.sourceId === walletId
+    && record.addressPrefix === masked.addressPrefix
+    && record.addressSuffix === masked.addressSuffix;
+}
+
+async function ownedSuiteRepositoryStatus(injectiveAddress: string): Promise<boolean | undefined> {
+  const cfg = loadConfig();
+  const directories = configuredSuiteDirectories(cfg);
+  if (directories.length === 0) return undefined;
+  const results = await Promise.allSettled(directories.map((directory) =>
+    import("./registry").then(({ listRepos }) => listRepos(configForSuite(cfg, directory), injectiveAddress, true))));
+  if (results.some((result) => result.status === "fulfilled"
+    && result.value.some((repo) => repo.suite_version === 3n || repo.suite_version === 4n))) return true;
+  return results.every((result) => result.status === "fulfilled") ? false : undefined;
+}
+
 export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [connected, setConnected] = useState<Connected | null>(null);
   const [balance, setBalance] = useState("");
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const [walletAuthorizationRequired, setWalletAuthorizationRequired] = useState(false);
+  const [walletManagerOpen, setWalletManagerOpen] = useState(false);
+  const [walletProfile, setWalletProfile] = useState<UserProfile>(loadUserProfile);
   const [walletConnectUri, setWalletConnectUri] = useState("");
   const [walletConnectPairing, setWalletConnectPairing] = useState(false);
   const sessionRef = useRef<WalletSession | null>(null);
   const connectingRef = useRef(false);
   const walletConnectAttemptRef = useRef<symbol | null>(null);
+  const profileFingerprintRef = useRef(JSON.stringify(walletProfile));
+  const walletAddressesRef = useRef(new Map<string, string>());
+  const favoriteRefreshRef = useRef(false);
 
-  const clearSession = useCallback((removeStored = true) => {
+  const clearSession = useCallback((clearAuthorization = true) => {
+    const current = sessionRef.current;
+    if (clearAuthorization && current) clearWalletAuthorization(current.resolution.provider);
     sessionRef.current = null;
     setConnected(null);
     setBalance("");
-    setError("");
     clearQueryCache();
-    if (removeStored && typeof localStorage !== "undefined") localStorage.removeItem(LS_PROVIDER);
   }, []);
 
   const refreshBalance = useCallback(async () => {
     const current = sessionRef.current?.connected;
     if (!current) return;
     try {
-      // Native balance reads intentionally use the configured public RPC, not the wallet adapter.
       const { injBalanceOf } = await import("./modules");
       setBalance(await injBalanceOf(loadConfig(), current.ethAddress));
     } catch {
@@ -146,49 +212,33 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const adoptAccount = useCallback(async (
-    resolution: SessionResolution,
-    ethAddress: string,
-    persist = false,
-    canAdopt: () => boolean = () => true,
-  ): Promise<boolean> => {
-    const current = sessionRef.current;
-    if (!persist && current && (current.resolution.provider !== resolution.provider || current.resolution.walletId !== resolution.walletId)) return false;
-    const definition = SUPPORTED_WALLETS.find((wallet) => wallet.id === resolution.walletId);
-    const label = resolution.walletId === WALLETCONNECT_ID ? WALLETCONNECT_LABEL : definition?.label;
-    if (!label || !validEthAddress(ethAddress)) return false;
-    const cfg = loadConfig();
-    const { toInjectiveAddress } = await import("./address");
-    let activeChain: bigint | null = null;
+  const refreshFavoriteWallet = useCallback(async () => {
+    if (favoriteRefreshRef.current) return;
+    favoriteRefreshRef.current = true;
     try {
-      const { walletChainId } = await import("./transport");
-      activeChain = await walletChainId(resolution.provider);
+      const profile = loadUserProfile();
+      const eligibleRecords = profile.wallets.filter((record) => recentAuthorizationCount(record) >= 10);
+      const statuses = await Promise.all(eligibleRecords.map(async (record) => {
+        const address = walletAddressesRef.current.get(record.id);
+        if (!address) return [record.id, undefined] as const;
+        return [record.id, await ownedSuiteRepositoryStatus(address)] as const;
+      }));
+      const knownEligibility = new Map<string, boolean>();
+      for (const [recordId, status] of statuses) {
+        if (status !== undefined) knownEligibility.set(recordId, status);
+      }
+      const { profile: saved } = await updateUserProfile((current) => ({
+        profile: updateWalletFavoriteStatus(current, knownEligibility),
+        value: undefined,
+      }));
+      profileFingerprintRef.current = JSON.stringify(saved);
+      setWalletProfile(saved);
     } catch {
-      // A locked or temporarily unavailable extension can still expose its account.
+      // Unknown chain or index data must not promote a wallet.
+    } finally {
+      favoriteRefreshRef.current = false;
     }
-    if (!canAdopt() || sessionRef.current !== current) return false;
-    const next: Connected = {
-      kind: "evm",
-      id: resolution.walletId,
-      label,
-      address: toInjectiveAddress(ethAddress),
-      ethAddress,
-      chainId: chainNumber(activeChain),
-      writable: activeChain === BigInt(cfg.evmChainId),
-    };
-    sessionRef.current = { resolution, connected: next };
-    setConnected(next);
-    if (!next.writable) setError("Switch the wallet to Injective EVM testnet before writing.");
-    else setError("");
-    if (persist && typeof localStorage !== "undefined") localStorage.setItem(LS_PROVIDER, resolution.walletId);
-    return true;
   }, []);
-
-  const walletConnectResolution = useCallback((provider: Eip1193): WalletConnectResolution => ({
-    walletId: WALLETCONNECT_ID,
-    provider,
-    identity: { source: "walletconnect" },
-  }), []);
 
   const cancelWalletConnect = useCallback(() => {
     if (!walletConnectAttemptRef.current) return;
@@ -200,13 +250,123 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     setWalletConnectUri("");
   }, []);
 
-  const connect = useCallback(async (walletId: string) => {
+  const finishAuthorization = useCallback(async (
+    resolution: SessionResolution,
+    walletId: string,
+    label: string,
+    ethAddress: string,
+    selectedRecordId: string | undefined,
+    walletConnectPrefix: string | undefined,
+  ): Promise<boolean> => {
+    const cfg = loadConfig();
+    const { ensureWalletChain, walletChainId } = await import("./transport");
+    await ensureWalletChain(resolution.provider, cfg);
+    const activeChain = await walletChainId(resolution.provider);
+    if (activeChain !== BigInt(cfg.evmChainId)) throw new Error(`wallet is connected to the wrong EVM chain: ${activeChain.toString()}`);
+    const { toInjectiveAddress } = await import("./address");
+    const injectiveAddress = toInjectiveAddress(ethAddress);
+    let recordId: string = crypto.randomUUID();
+    const authorizedAt = Date.now();
+    let ambiguousMatch = false;
+    let managed = false;
+    let profile = loadUserProfile();
+    let unrecordedMessage = "";
+    try {
+      const result = await updateUserProfile((current) => {
+        const updated = addWalletAuthorization(current, {
+          sourceId: walletId,
+          sourceLabel: label,
+          injectiveAddress,
+          walletConnectPrefix,
+        }, authorizedAt, selectedRecordId);
+        recordId = updated.recordId;
+        ambiguousMatch = updated.ambiguousMatch;
+        return { profile: updated.profile, value: updated };
+      }, { notify: false });
+      profile = result.profile;
+      recordId = result.value.recordId;
+      ambiguousMatch = result.value.ambiguousMatch;
+      managed = profile.wallets.some((record) => record.id === recordId);
+      profileFingerprintRef.current = JSON.stringify(profile);
+      setWalletProfile(profile);
+      if (profile.allowMultipleWallets) notifyUserProfileChanged();
+    } catch (cause) {
+      if (cause instanceof Error) unrecordedMessage = cause.message;
+      else unrecordedMessage = "The wallet connected successfully, but its authorization could not be saved to the wallet manager.";
+    }
+
+    if (!profile.allowMultipleWallets) {
+      try {
+        saveSharedActiveWalletId(recordId);
+      } catch (cause) {
+        invalidateWalletAuthorization(resolution.provider);
+        setWalletAuthorizationRequired(true);
+        setWalletModalOpen(true);
+        throw cause;
+      }
+    }
+
+    const next: Connected = {
+      kind: "evm",
+      id: walletId,
+      label,
+      address: injectiveAddress,
+      ethAddress,
+      chainId: chainNumber(activeChain),
+      writable: true,
+    };
+    const session: WalletSession = {
+      resolution,
+      connected: next,
+      recordId,
+      authorizedAt,
+      managed,
+      authorizationInvalidated: false,
+      blockReason: "",
+    };
+    sessionRef.current = session;
+    walletAddressesRef.current.set(recordId, ethAddress);
+    registerWalletAuthorization(resolution.provider, recordId, ethAddress, managed);
+    setConnected(next);
+    setWalletAuthorizationRequired(false);
+    setWalletModalOpen(false);
+    setError("");
+    clearQueryCache();
+    if (ambiguousMatch) {
+      setNotice("This wallet matches multiple saved records. A separate record was created, and earlier login counts were kept separate.");
+    } else if (unrecordedMessage) {
+      setNotice(unrecordedMessage);
+    } else {
+      setNotice("");
+    }
+    void refreshFavoriteWallet();
+    return true;
+  }, [refreshFavoriteWallet]);
+
+  const connect = useCallback(async (walletId: string, selectedRecordId?: string) => {
     if (connectingRef.current) return false;
     connectingRef.current = true;
     setConnecting(true);
     setError("");
+    setNotice("");
     clearQueryCache();
-    const previous = sessionRef.current;
+    let releaseWriteLock: (() => void) | undefined;
+    const initialProfile = loadUserProfile();
+    if (!initialProfile.allowMultipleWallets) {
+      try {
+        releaseWriteLock = await acquireWalletTransactionLock();
+        const current = sessionRef.current;
+        saveSharedActiveWalletId(null);
+        if (current) setConnected({ ...current.connected, writable: false });
+        setWalletAuthorizationRequired(Boolean(current));
+      } catch (cause) {
+        releaseWriteLock?.();
+        setError(formatWalletError(cause));
+        connectingRef.current = false;
+        setConnecting(false);
+        return false;
+      }
+    }
     try {
       const definition = SUPPORTED_WALLETS.find((wallet) => wallet.id === walletId);
       if (!definition) throw new Error(`unsupported wallet ${walletId}`);
@@ -214,47 +374,27 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       if (!resolution) throw new Error(`${definition.label} not detected; install or enable it`);
       const provider = resolution.provider;
       const cfg = loadConfig();
-      // Keplr documents an EVM-provider permission step; no Cosmos signer API is used.
       await prepareEvmProvider(resolution);
       const accounts = await provider.request({ method: "eth_requestAccounts" });
       const ethAddress = firstAccount(accounts);
       if (!ethAddress) throw new Error("EVM wallet returned no valid account");
-      const [{ ensureWalletChain, walletChainId }, { toInjectiveAddress }] = await Promise.all([
-        import("./transport"),
-        import("./address"),
-      ]);
+      const { ensureWalletChain } = await import("./transport");
       await ensureWalletChain(provider, cfg);
       const stillSelected = resolveEvmProvider(walletId, { pinned: resolution });
       if (!stillSelected) throw new Error("The selected wallet provider changed; choose the wallet again");
-      const activeChain = await walletChainId(provider);
-      if (activeChain !== BigInt(cfg.evmChainId)) {
-        throw new Error(`wallet is connected to the wrong EVM chain: ${activeChain.toString()}`);
-      }
-      const next: Connected = {
-        kind: "evm",
-        id: walletId,
-        label: definition.label,
-        address: toInjectiveAddress(ethAddress),
-        ethAddress,
-        chainId: chainNumber(activeChain),
-        writable: true,
-      };
-      sessionRef.current = { resolution, connected: next };
-      setConnected(next);
-      if (typeof localStorage !== "undefined") localStorage.setItem(LS_PROVIDER, walletId);
-      return true;
+      releaseWriteLock ??= await acquireWalletTransactionLock();
+      return await finishAuthorization(resolution, walletId, definition.label, ethAddress, selectedRecordId, undefined);
     } catch (cause) {
-      // A failed attempt to switch wallets must not silently discard a prior valid session.
-      if (!previous) clearSession(false);
-      setError(formatWalletError(cause));
+      if (cause instanceof Error) setError(formatWalletError(cause));
       return false;
     } finally {
+      releaseWriteLock?.();
       connectingRef.current = false;
       setConnecting(false);
     }
-  }, [clearSession]);
+  }, [finishAuthorization]);
 
-  const connectWalletConnect = useCallback(async () => {
+  const connectWalletConnect = useCallback(async (selectedRecordId?: string) => {
     if (connectingRef.current) return false;
     connectingRef.current = true;
     const attempt = Symbol();
@@ -264,9 +404,38 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     setWalletConnectPairing(true);
     setWalletConnectUri("");
     setError("");
+    setNotice("");
     clearQueryCache();
+    let releaseWriteLock: (() => void) | undefined;
+    const profile = loadUserProfile();
+    if (!profile.allowMultipleWallets) {
+      try {
+        releaseWriteLock = await acquireWalletTransactionLock();
+        if (!isCurrent()) {
+          releaseWriteLock();
+          return false;
+        }
+        const current = sessionRef.current;
+        saveSharedActiveWalletId(null);
+        if (current) setConnected({ ...current.connected, writable: false });
+        setWalletAuthorizationRequired(Boolean(current));
+      } catch (cause) {
+        releaseWriteLock?.();
+        setError(formatWalletError(cause));
+        walletConnectAttemptRef.current = null;
+        connectingRef.current = false;
+        setConnecting(false);
+        setWalletConnectPairing(false);
+        return false;
+      }
+    }
+    const prefix = crypto.randomUUID();
+    let pairedProvider: Eip1193 | undefined;
+    let authorized = false;
     try {
-      const provider = await startWalletConnect(uri => { if (isCurrent()) setWalletConnectUri(uri); });
+      if (!isCurrent()) return false;
+      const provider = await startWalletConnect((uri) => { if (isCurrent()) setWalletConnectUri(uri); }, prefix);
+      pairedProvider = provider;
       if (!isCurrent()) return false;
       const ethAddress = firstAccount(provider.accounts)
         ?? firstAccount(await provider.request({ method: "eth_accounts" }));
@@ -274,22 +443,29 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       if (!ethAddress) throw new Error("WalletConnect returned no valid account");
       const cfg = loadConfig();
       const { ensureWalletChain, walletChainId } = await import("./transport");
-      if (!isCurrent()) return false;
       await ensureWalletChain(provider, cfg);
       if (!isCurrent()) return false;
       const activeChain = await walletChainId(provider);
-      if (!isCurrent()) return false;
       if (activeChain !== BigInt(cfg.evmChainId)) {
         throw new Error(`wallet is connected to the wrong EVM chain: ${activeChain.toString()}`);
       }
-      const adopted = await adoptAccount(walletConnectResolution(provider), ethAddress, true, isCurrent);
-      if (!isCurrent()) return false;
-      if (!adopted) throw new Error("WalletConnect session changed; choose the wallet again");
-      return true;
+      releaseWriteLock ??= await acquireWalletTransactionLock();
+      const resolution: WalletConnectResolution = {
+        walletId: WALLETCONNECT_ID,
+        provider,
+        identity: { source: "walletconnect" },
+        storagePrefix: prefix,
+      };
+      const result = await finishAuthorization(resolution, WALLETCONNECT_ID, WALLETCONNECT_LABEL,
+        ethAddress, selectedRecordId, prefix);
+      authorized = result;
+      return isCurrent() && result;
     } catch (cause) {
       if (isCurrent()) setError(cause instanceof WalletConnectPairingCancelledError ? "" : formatWalletConnectError(cause));
       return false;
     } finally {
+      if (pairedProvider && !authorized) await disconnectWalletConnect(pairedProvider);
+      releaseWriteLock?.();
       if (isCurrent()) {
         walletConnectAttemptRef.current = null;
         setWalletConnectPairing(false);
@@ -298,52 +474,121 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         setConnecting(false);
       }
     }
-  }, [adoptAccount, walletConnectResolution]);
+  }, [finishAuthorization]);
 
-  const restoreWalletConnectConnection = useCallback(async () => {
-    const canRestore = () => !connectingRef.current && localStorage.getItem(LS_PROVIDER) === WALLETCONNECT_ID;
-    try {
-      const provider = await restoreWalletConnect();
-      if (!canRestore()) return;
-      if (!provider) {
-        if (typeof localStorage !== "undefined") localStorage.removeItem(LS_PROVIDER);
-        return;
-      }
-      const ethAddress = firstAccount(provider.accounts)
-        ?? firstAccount(await provider.request({ method: "eth_accounts" }));
-      if (!ethAddress) {
-        if (typeof localStorage !== "undefined") localStorage.removeItem(LS_PROVIDER);
-        return;
-      }
-      await adoptAccount(walletConnectResolution(provider), ethAddress, false, canRestore);
-    } catch {
-      // Silent restore must never open a QR prompt or show a blocking error.
+  const reconnectWalletRecord = useCallback(async (recordId: string) => {
+    const record = loadUserProfile().wallets.find((item) => item.id === recordId);
+    if (!record) {
+      setError("This wallet record is no longer available. Refresh the wallet list and try again.");
+      return false;
     }
-  }, [adoptAccount, walletConnectResolution]);
+    if (walletAuthorizationRequired || (!loadUserProfile().allowMultipleWallets && sessionRef.current)) {
+      setWalletManagerOpen(false);
+    }
+    return record.sourceId === WALLETCONNECT_ID
+      ? connectWalletConnect(recordId)
+      : connect(record.sourceId, recordId);
+  }, [connect, connectWalletConnect, walletAuthorizationRequired]);
 
-  const restoreConnection = useCallback(async (
-    walletId: string,
-    pinned?: ResolvedEvmProvider,
-  ) => {
-    const definition = SUPPORTED_WALLETS.find((wallet) => wallet.id === walletId);
-    const resolution = pinned
-      ? resolveEvmProvider(walletId, { pinned })
-      : resolveEvmProvider(walletId, { requireUnique: true });
-    if (!definition || !resolution) return;
+  const cancelWalletFavorite = useCallback(async (recordId: string) => {
     try {
-      const accounts = await resolution.provider.request({ method: "eth_accounts" });
-      if (connectingRef.current || localStorage.getItem(LS_PROVIDER) !== walletId) return;
-      const ethAddress = firstAccount(accounts);
-      if (!ethAddress) {
-        clearSession(true);
-        return;
+      const result = await updateUserProfile((current) => {
+        const update = cancelFavoriteRecord(current, recordId);
+        return { profile: update.profile, value: update.expired };
+      });
+      const saved = result.profile;
+      profileFingerprintRef.current = JSON.stringify(saved);
+      setWalletProfile(saved);
+      for (const record of result.value) {
+        walletAddressesRef.current.delete(record.id);
+        for (const prefix of record.walletConnectPrefixes) void disconnectWalletConnectByPrefix(prefix);
       }
-      await adoptAccount(resolution, ethAddress, false,
-        () => !connectingRef.current && localStorage.getItem(LS_PROVIDER) === walletId);
-    } catch {
-      // Silent restore must never trigger permission or chain-switch prompts.
+      setNotice("");
+    } catch (cause) {
+      setError(formatWalletError(cause));
     }
-  }, [adoptAccount, clearSession]);
+  }, []);
+
+  const removeWalletRecord = useCallback(async (recordId: string) => {
+    try {
+      let removed: WalletRecord | undefined;
+      const { profile } = await updateUserProfile((current) => {
+        removed = current.wallets.find((record) => record.id === recordId);
+        return {
+          profile: removed ? { ...current, wallets: current.wallets.filter((record) => record.id !== recordId) } : current,
+          value: removed,
+        };
+      }, { notify: false });
+      if (!removed) return;
+      if (loadSharedActiveWalletId() === recordId) saveSharedActiveWalletId(null, { notify: false });
+      notifyUserProfileChanged();
+      profileFingerprintRef.current = JSON.stringify(profile);
+      setWalletProfile(profile);
+      walletAddressesRef.current.delete(recordId);
+      for (const prefix of removed.walletConnectPrefixes) await disconnectWalletConnectByPrefix(prefix);
+      const current = sessionRef.current;
+      if (current?.recordId === recordId) {
+        if (current.resolution.walletId === WALLETCONNECT_ID) {
+          await disconnectWalletConnect(current.resolution.provider);
+        }
+        clearSession();
+        setWalletManagerOpen(false);
+        setWalletAuthorizationRequired(true);
+        setWalletModalOpen(true);
+        setError("This wallet was removed. Connect a wallet to continue.");
+      }
+      void refreshFavoriteWallet();
+    } catch (cause) {
+      setError(formatWalletError(cause));
+    }
+  }, [clearSession, refreshFavoriteWallet]);
+
+  const setAllowMultipleWallets = useCallback(async (enabled: boolean) => {
+    let releaseWriteLock: (() => void) | undefined;
+    try {
+      if (!enabled) {
+        const candidate = sessionRef.current;
+        releaseWriteLock = await acquireWalletTransactionLock();
+        saveSharedActiveWalletId(null);
+        const { profile: next } = await updateUserProfile((profile) => ({
+          profile: { ...profile, allowMultipleWallets: false },
+          value: undefined,
+        }));
+        profileFingerprintRef.current = JSON.stringify(next);
+        setWalletProfile(next);
+        const current = sessionRef.current;
+        if (candidate && current === candidate && !candidate.authorizationInvalidated) {
+          try {
+            const accounts = await candidate.resolution.provider.request({ method: "eth_accounts" });
+            const account = firstAccount(accounts);
+            if (!account || account.toLowerCase() !== candidate.connected.ethAddress.toLowerCase()) {
+              throw new Error("The wallet account changed. Reauthorize this page before writing.");
+            }
+            registerWalletAuthorization(candidate.resolution.provider, candidate.recordId,
+              candidate.connected.ethAddress, candidate.managed);
+            saveSharedActiveWalletId(candidate.recordId);
+          } catch (cause) {
+            candidate.authorizationInvalidated = true;
+            candidate.blockReason = formatWalletError(cause);
+            invalidateWalletAuthorization(candidate.resolution.provider);
+            setConnected({ ...candidate.connected, writable: false });
+            setWalletAuthorizationRequired(true);
+            setWalletModalOpen(true);
+            setError(candidate.blockReason);
+          }
+        }
+      } else {
+        const { profile: next } = await updateUserProfile((profile) => ({
+          profile: { ...profile, allowMultipleWallets: true },
+          value: undefined,
+        }));
+        profileFingerprintRef.current = JSON.stringify(next);
+        setWalletProfile(next);
+      }
+    } finally {
+      releaseWriteLock?.();
+    }
+  }, []);
 
   const disconnect = useCallback(() => {
     cancelWalletConnect();
@@ -351,65 +596,154 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     if (current?.resolution.walletId === WALLETCONNECT_ID) {
       void disconnectWalletConnect(current.resolution.provider);
     }
-    clearSession(true);
+    if (!loadUserProfile().allowMultipleWallets) saveSharedActiveWalletId(null);
+    clearSession();
+    setWalletAuthorizationRequired(false);
+    setWalletModalOpen(false);
+    setError("");
   }, [cancelWalletConnect, clearSession]);
 
+  const openWalletModal = useCallback(() => setWalletModalOpen(true), []);
+  const closeWalletModal = useCallback(() => {
+    if (walletAuthorizationRequired) return;
+    setWalletModalOpen(false);
+  }, [walletAuthorizationRequired]);
+
+  const attemptSilentRestore = useCallback(async () => {
+    const profile = loadUserProfile();
+    const activeId = loadSharedActiveWalletId();
+    if (profile.allowMultipleWallets || !activeId || connectingRef.current) return;
+    const record = profile.wallets.find((item) => item.id === activeId);
+    if (!record) {
+      setWalletAuthorizationRequired(true);
+      setWalletModalOpen(true);
+      setError("The active wallet record is unavailable. Reauthorize a wallet to continue.");
+      return;
+    }
+    const matches = profile.wallets.filter((item) => item.sourceId === record.sourceId
+      && item.addressPrefix === record.addressPrefix && item.addressSuffix === record.addressSuffix);
+    if (matches.length !== 1) {
+      setWalletAuthorizationRequired(true);
+      setWalletModalOpen(true);
+      setError("Multiple saved wallet records share this masked address. Select a record and reauthorize it.");
+      return;
+    }
+
+    try {
+      let resolution: SessionResolution;
+      let ethAddress: string | undefined;
+      if (record.sourceId === WALLETCONNECT_ID) {
+        const prefix = record.walletConnectPrefixes.at(-1);
+        if (!prefix) throw new Error("WalletConnect must be scanned again to restore this wallet.");
+        const provider = await restoreWalletConnect(prefix);
+        if (!provider) throw new Error("WalletConnect must be scanned again to restore this wallet.");
+        resolution = { walletId: WALLETCONNECT_ID, provider, identity: { source: "walletconnect" }, storagePrefix: prefix };
+        ethAddress = firstAccount(provider.accounts) ?? firstAccount(await provider.request({ method: "eth_accounts" }));
+      } else {
+        const definition = SUPPORTED_WALLETS.find((wallet) => wallet.id === record.sourceId);
+        const found = definition && resolveEvmProvider(record.sourceId, { requireUnique: true });
+        if (!found) return;
+        resolution = found;
+        ethAddress = firstAccount(await found.provider.request({ method: "eth_accounts" }));
+      }
+      if (!ethAddress) throw new Error("The wallet is locked or no longer exposes an account. Reauthorize it to continue.");
+      const { toInjectiveAddress } = await import("./address");
+      const injectiveAddress = toInjectiveAddress(ethAddress);
+      if (!recordMatches(record, record.sourceId, injectiveAddress)) {
+        throw new Error("The wallet account changed. Reauthorize this wallet before writing.");
+      }
+      const { walletChainId } = await import("./transport");
+      let activeChain: bigint | null = null;
+      try { activeChain = await walletChainId(resolution.provider); } catch { /* remain read-only until the provider responds */ }
+      const next: Connected = {
+        kind: "evm",
+        id: record.sourceId,
+        label: record.sourceLabel,
+        address: injectiveAddress,
+        ethAddress,
+        chainId: chainNumber(activeChain),
+        writable: activeChain === BigInt(loadConfig().evmChainId),
+      };
+      const session: WalletSession = {
+        resolution,
+        connected: next,
+        recordId: record.id,
+        authorizedAt: record.lastAuthorizedAt,
+        managed: true,
+        authorizationInvalidated: false,
+        blockReason: "",
+      };
+      sessionRef.current = session;
+      walletAddressesRef.current.set(record.id, ethAddress);
+      registerWalletAuthorization(resolution.provider, record.id, ethAddress, true);
+      setConnected(next);
+      setWalletAuthorizationRequired(false);
+      if (!next.writable) setError("Switch the wallet to Injective EVM testnet before writing.");
+      else setError("");
+      clearQueryCache();
+    } catch (cause) {
+      setWalletAuthorizationRequired(true);
+      setWalletModalOpen(true);
+      setError(formatWalletError(cause));
+    }
+  }, []);
+
   useEffect(() => {
-    if (typeof localStorage === "undefined") return;
-    const previous = localStorage.getItem(LS_PROVIDER);
-    if (!previous) return;
-    if (previous === WALLETCONNECT_ID) {
-      void restoreWalletConnectConnection();
-      return;
-    }
-    const isSupported = SUPPORTED_WALLETS.some((wallet) => wallet.id === previous);
-    if (!isSupported) {
-      localStorage.removeItem(LS_PROVIDER);
-      return;
-    }
-    const onProvidersChanged = () => {
+    void attemptSilentRestore();
+    const unsubscribe = subscribeWalletProviders(() => { void attemptSilentRestore(); });
+    return unsubscribe;
+  }, [attemptSilentRestore]);
+
+  useEffect(() => {
+    const syncSharedProfile = () => {
+      const nextProfile = loadUserProfile();
+      const fingerprint = JSON.stringify(nextProfile);
+      if (fingerprint !== profileFingerprintRef.current) {
+        profileFingerprintRef.current = fingerprint;
+        setWalletProfile(nextProfile);
+      }
       const current = sessionRef.current;
-      if (current) {
-        if (current.resolution.walletId !== WALLETCONNECT_ID) {
-          const stillPresent = resolveEvmProvider(current.resolution.walletId, { pinned: current.resolution as ResolvedEvmProvider });
-          if (!stillPresent) clearSession(true);
+      if (!current) return;
+      if (current.managed && !nextProfile.wallets.some((record) => record.id === current.recordId)) {
+        current.authorizationInvalidated = true;
+        current.blockReason = "This wallet was removed. Reauthorize a wallet to continue.";
+        invalidateWalletAuthorization(current.resolution.provider);
+        if (current.resolution.walletId === WALLETCONNECT_ID) {
+          void disconnectWalletConnect(current.resolution.provider);
         }
+        setConnected(null);
+        sessionRef.current = null;
+        setWalletManagerOpen(false);
+        setWalletAuthorizationRequired(true);
+        setWalletModalOpen(true);
+        setError(current.blockReason);
         return;
       }
-      void restoreConnection(previous);
+      if (current.authorizationInvalidated) return;
+      const activeMismatch = !nextProfile.allowMultipleWallets && loadSharedActiveWalletId() !== current.recordId;
+      if (activeMismatch) {
+        setConnected((existing) => existing ? { ...existing, writable: false } : existing);
+        setWalletManagerOpen(false);
+        setWalletAuthorizationRequired(true);
+        setWalletModalOpen(true);
+        setError("Another tab selected a different wallet. Reauthorize this page or switch to the active wallet.");
+        return;
+      }
+      registerWalletAuthorization(current.resolution.provider, current.recordId, current.connected.ethAddress, current.managed);
+      const writable = current.connected.chainId === loadConfig().evmChainId;
+      current.connected = { ...current.connected, writable };
+      setConnected(current.connected);
+      setWalletAuthorizationRequired(false);
+      if (!walletConnectPairing) setWalletModalOpen(false);
+      setError(writable ? "" : "Switch the wallet to Injective EVM testnet before writing.");
     };
-    const unsubscribe = subscribeWalletProviders(onProvidersChanged);
-    void restoreConnection(previous);
+    const unsubscribe = subscribeUserProfile(syncSharedProfile);
     return unsubscribe;
-  }, [clearSession, restoreConnection, restoreWalletConnectConnection]);
+  }, [walletConnectPairing]);
 
   useEffect(() => {
     void refreshBalance();
   }, [connected, refreshBalance]);
-
-  const syncChain = useCallback(async (session: WalletSession) => {
-    if (sessionRef.current?.resolution.provider !== session.resolution.provider) return;
-    const cfg = loadConfig();
-    let activeChain: bigint | null = null;
-    try {
-      const { walletChainId } = await import("./transport");
-      activeChain = await walletChainId(session.resolution.provider);
-    } catch {
-      // Keep the address visible but mark the session unwritable until the provider responds.
-    }
-    const current = sessionRef.current;
-    if (!current || current.resolution.provider !== session.resolution.provider) return;
-    const next = {
-      ...current.connected,
-      chainId: chainNumber(activeChain),
-      writable: activeChain === BigInt(cfg.evmChainId),
-    };
-    sessionRef.current = { resolution: current.resolution, connected: next };
-    setConnected(next);
-    clearQueryCache();
-    if (!next.writable) setError("Switch the wallet to Injective EVM testnet before writing.");
-    else setError("");
-  }, []);
 
   useEffect(() => {
     const session = sessionRef.current;
@@ -417,30 +751,163 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     const provider = session.resolution.provider;
     const sameSession = () => sessionRef.current?.resolution.provider === provider
       && sessionRef.current.resolution.walletId === session.resolution.walletId;
+    const invalidateForAccountChange = (message: string) => {
+      if (!sameSession()) return;
+      session.authorizationInvalidated = true;
+      session.blockReason = message;
+      invalidateWalletAuthorization(provider);
+      sessionRef.current = session;
+      setConnected({ ...session.connected, writable: false });
+      setWalletManagerOpen(false);
+      setWalletAuthorizationRequired(true);
+      setWalletModalOpen(true);
+      setError(message);
+      clearQueryCache();
+    };
     const onAccountsChanged = (value: unknown) => {
       if (!sameSession()) return;
-      if (Array.isArray(value) && value.length === 0) {
-        clearSession(true);
-        return;
-      }
       const account = firstAccount(value);
-      if (account) void adoptAccount(session.resolution, account, false);
-      else if (session.resolution.walletId === WALLETCONNECT_ID) void restoreWalletConnectConnection();
-      else void restoreConnection(session.resolution.walletId, session.resolution as ResolvedEvmProvider);
+      if (!account || account.toLowerCase() !== session.connected.ethAddress.toLowerCase()) {
+        invalidateForAccountChange("The wallet account changed. Reauthorize this page before writing.");
+      }
     };
     const onChainChanged = () => {
-      if (sameSession()) void syncChain(session);
+      if (!sameSession()) return;
+      void (async () => {
+        let activeChain: bigint | null = null;
+        try {
+          const { walletChainId } = await import("./transport");
+          activeChain = await walletChainId(provider);
+        } catch { /* remain read-only until the provider responds */ }
+        if (!sameSession()) return;
+        const current = sessionRef.current;
+        if (!current) return;
+        current.connected = {
+          ...current.connected,
+          chainId: chainNumber(activeChain),
+          writable: activeChain === BigInt(loadConfig().evmChainId) && !current.authorizationInvalidated,
+        };
+        setConnected(current.connected);
+        clearQueryCache();
+        setError(current.connected.writable ? "" : "Switch the wallet to Injective EVM testnet before writing.");
+      })();
     };
-    const onDisconnect = () => {
-      if (sameSession()) clearSession(true);
-    };
+    const onDisconnect = () => invalidateForAccountChange("The wallet disconnected. Reauthorize this page before writing.");
     const cleanups = [
       listenWalletEvent(provider, "accountsChanged", onAccountsChanged),
       listenWalletEvent(provider, "chainChanged", onChainChanged),
       listenWalletEvent(provider, "disconnect", onDisconnect),
     ];
     return () => cleanups.forEach((cleanup) => cleanup());
-  }, [adoptAccount, clearSession, connected, restoreConnection, restoreWalletConnectConnection, syncChain]);
+  }, [connected]);
+
+  useEffect(() => {
+    const onPageHide = (event: PageTransitionEvent) => {
+      if (event.persisted) return;
+      const current = sessionRef.current;
+      if (current?.resolution.walletId !== WALLETCONNECT_ID) return;
+      current.authorizationInvalidated = true;
+      current.blockReason = "This WalletConnect session ended with the page. Rescan to authorize it again.";
+      invalidateWalletAuthorization(current.resolution.provider);
+      setConnected({ ...current.connected, writable: false });
+      setWalletAuthorizationRequired(true);
+      setWalletModalOpen(true);
+      void disconnectWalletConnect(current.resolution.provider);
+    };
+    window.addEventListener("pagehide", onPageHide);
+    return () => window.removeEventListener("pagehide", onPageHide);
+  }, []);
+
+  useEffect(() => {
+    const onAuthorizationInvalidated = (event: Event) => {
+      const detail = (event as CustomEvent<{ provider: Eip1193; message: string }>).detail;
+      const current = sessionRef.current;
+      if (!current || current.resolution.provider !== detail.provider) return;
+      current.authorizationInvalidated = true;
+      current.blockReason = detail.message;
+      setConnected({ ...current.connected, writable: false });
+      setWalletManagerOpen(false);
+      setWalletAuthorizationRequired(true);
+      setWalletModalOpen(true);
+      setError(detail.message);
+      clearQueryCache();
+    };
+    window.addEventListener(WALLET_AUTHORIZATION_INVALIDATED_EVENT, onAuthorizationInvalidated);
+    return () => window.removeEventListener(WALLET_AUTHORIZATION_INVALIDATED_EVENT, onAuthorizationInvalidated);
+  }, []);
+
+  useEffect(() => {
+    let timer = 0;
+    let stopped = false;
+    const evaluate = async () => {
+      if (stopped) return;
+      const runtimeSession = sessionRef.current;
+      if (runtimeSession?.resolution.walletId === WALLETCONNECT_ID) {
+        const record = loadUserProfile().wallets.find((item) => item.id === runtimeSession.recordId);
+        const recordExpired = !record || (!record.favorite
+          && Date.now() - runtimeSession.authorizedAt >= WALLET_RECORD_MAX_AGE_MS);
+        if (recordExpired) {
+          runtimeSession.authorizationInvalidated = true;
+          runtimeSession.blockReason = "This WalletConnect authorization expired. Rescan to continue.";
+          invalidateWalletAuthorization(runtimeSession.resolution.provider);
+          await disconnectWalletConnect(runtimeSession.resolution.provider);
+          if (sessionRef.current === runtimeSession) {
+            clearSession();
+            setWalletAuthorizationRequired(true);
+            setWalletModalOpen(true);
+            setError(runtimeSession.blockReason);
+          }
+        }
+      }
+      try {
+        const result = await updateUserProfile((current) => {
+          const cleaned = cleanupExpiredWalletRecords(current);
+          return { profile: cleaned.profile, value: cleaned.expired };
+        });
+        if (result.value.length > 0) {
+          profileFingerprintRef.current = JSON.stringify(result.profile);
+          setWalletProfile(result.profile);
+          for (const record of result.value) {
+            walletAddressesRef.current.delete(record.id);
+            for (const prefix of record.walletConnectPrefixes) void disconnectWalletConnectByPrefix(prefix);
+          }
+        }
+      } catch {
+        // Expiration is retried on focus or when the scheduled timer runs again.
+      }
+      if (stopped) return;
+      const nextExpiry = loadUserProfile().wallets
+        .filter((record) => !record.favorite && record.lastAuthorizedAt > 0)
+        .reduce((soonest, record) => Math.min(soonest, record.lastAuthorizedAt + 30 * 24 * 60 * 60 * 1000), Infinity);
+      const delay = Number.isFinite(nextExpiry) ? Math.max(1000, nextExpiry - Date.now()) : 60 * 60 * 1000;
+      timer = window.setTimeout(evaluate, Math.min(delay, 60 * 60 * 1000));
+    };
+    const onVisibilityChange = () => {
+      if (!document.hidden) void evaluate();
+    };
+    void evaluate();
+    window.addEventListener("focus", onVisibilityChange);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", onVisibilityChange);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    const refresh = () => { void refreshFavoriteWallet(); };
+    window.addEventListener(CONFIG_CHANGED_EVENT, refresh);
+    const timer = window.setInterval(refresh, 60_000);
+    return () => {
+      window.removeEventListener(CONFIG_CHANGED_EVENT, refresh);
+      window.clearInterval(timer);
+    };
+  }, [refreshFavoriteWallet]);
+
+  const openWalletManager = useCallback(() => setWalletManagerOpen(true), []);
+  const closeWalletManager = useCallback(() => setWalletManagerOpen(false), []);
 
   return (
     <Ctx.Provider value={{
@@ -450,8 +917,10 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       balance,
       connecting,
       error,
+      notice,
       connect,
       connectWalletConnect,
+      reconnectWalletRecord,
       walletConnectUri,
       walletConnectPairing,
       walletConnectConfigured: walletConnectConfigured(),
@@ -459,8 +928,17 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       disconnect,
       refreshBalance,
       walletModalOpen,
-      openWalletModal: () => setWalletModalOpen(true),
-      closeWalletModal: () => setWalletModalOpen(false),
+      walletAuthorizationRequired,
+      openWalletModal,
+      closeWalletModal,
+      allowMultipleWallets: walletProfile.allowMultipleWallets,
+      setAllowMultipleWallets,
+      walletRecords: walletProfile.wallets,
+      openWalletManager,
+      closeWalletManager,
+      walletManagerOpen,
+      removeWalletRecord,
+      cancelWalletFavorite,
     }}>
       {children}
     </Ctx.Provider>
@@ -472,3 +950,5 @@ export function useWallet(): WalletState {
   if (!context) throw new Error("useWallet must be used inside WalletProvider");
   return context;
 }
+
+export { assertWalletAuthorized, assertWalletAuthorizationCurrent, acquireWalletTransactionLock };

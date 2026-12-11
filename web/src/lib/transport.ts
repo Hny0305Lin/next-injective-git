@@ -35,6 +35,7 @@ import {
 } from "./errors";
 import { networkProfile, type AppConfig } from "./profile";
 import { notifyVerificationEvent } from "./verification-events";
+import { assertWalletAuthorized, withWalletTransactionLock } from "./wallet-authorization";
 
 export { onVerificationEvent } from "./verification-events";
 
@@ -371,51 +372,56 @@ export async function writeVerifiedModule(
   if (transactionLocks.has(identity)) throw new WalletTransactionBusyError();
   transactionLocks.add(identity);
   try {
-    const suite = await verifySuite(cfg, true);
-    if (expectedSuiteVersion !== undefined && suite.version !== expectedSuiteVersion) {
-      throw new SuiteVerificationError("Suite version changed while preparing the transaction");
-    }
-    const accounts = await provider.request({ method: "eth_requestAccounts" });
-    const from = Array.isArray(accounts) ? accounts[0] : undefined;
-    if (typeof from !== "string" || !isAddress(from)) throw new Error("EVM wallet returned no valid account");
-    await ensureWalletChain(provider, cfg);
-    const data = encodeFunctionData({ abi, functionName, args } as never);
-    const nodeGasPrice = quantity(await provider.request({ method: "eth_gasPrice" }), "gas price");
-    const gasPrice = nodeGasPrice < MIN_INJECTIVE_GAS_PRICE ? MIN_INJECTIVE_GAS_PRICE : nodeGasPrice;
-    const account = getAddress(from);
-    if (expectedAccount !== undefined && account.toLowerCase() !== getAddress(expectedAccount).toLowerCase()) {
-      throw new Error("wallet account changed while preparing the transaction; reconnect the intended account and try again");
-    }
-    const publicClient = createPublicClient({ transport: custom(provider) });
-    const walletClient = createWalletClient({ transport: custom(provider) });
-    const base = {
-      account,
-      to: suite.modules[module],
-      data,
-      type: "legacy" as const,
-      gasPrice,
-      ...(value === undefined ? {} : { value }),
-    };
-    let estimate: bigint;
-    try {
-      estimate = await publicClient.estimateGas(base);
-    } catch (error) {
-      throw new EVMGasEstimationError(rpcContractError(error));
-    }
-    const gas = (estimate * 14n) / 10n + GAS_HEADROOM;
-    let txHash: Hex;
-    try {
-      txHash = await walletClient.sendTransaction({ ...base, gas, chain: null });
-    } catch (error) {
-      if (providerErrorCode(error) === 4001) throw error;
-      throw new EVMTransactionBroadcastError(rpcContractError(error));
-    }
-    if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) {
-      throw new Error("EVM wallet returned an invalid transaction hash");
-    }
-    await waitForReceipt(provider, txHash);
-    clearSuiteCache();
-    return txHash;
+    requireDirectory(cfg);
+    return await withWalletTransactionLock(async () => {
+      const authorizedAddress = await assertWalletAuthorized(provider, expectedAccount);
+      const suite = await verifySuite(cfg, true);
+      if (expectedSuiteVersion !== undefined && suite.version !== expectedSuiteVersion) {
+        throw new SuiteVerificationError("Suite version changed while preparing the transaction");
+      }
+      const accounts = await provider.request({ method: "eth_requestAccounts" });
+      const from = Array.isArray(accounts) ? accounts[0] : undefined;
+      if (typeof from !== "string" || !isAddress(from)) throw new Error("EVM wallet returned no valid account");
+      await ensureWalletChain(provider, cfg);
+      const account = getAddress(from);
+      if (account.toLowerCase() !== authorizedAddress.toLowerCase()) {
+        throw new Error("The transaction signer does not match this page's authorized wallet.");
+      }
+      const data = encodeFunctionData({ abi, functionName, args } as never);
+      const nodeGasPrice = quantity(await provider.request({ method: "eth_gasPrice" }), "gas price");
+      const gasPrice = nodeGasPrice < MIN_INJECTIVE_GAS_PRICE ? MIN_INJECTIVE_GAS_PRICE : nodeGasPrice;
+      const publicClient = createPublicClient({ transport: custom(provider) });
+      const walletClient = createWalletClient({ transport: custom(provider) });
+      const base = {
+        account,
+        to: suite.modules[module],
+        data,
+        type: "legacy" as const,
+        gasPrice,
+        ...(value === undefined ? {} : { value }),
+      };
+      let estimate: bigint;
+      try {
+        estimate = await publicClient.estimateGas(base);
+      } catch (error) {
+        throw new EVMGasEstimationError(rpcContractError(error));
+      }
+      const gas = (estimate * 14n) / 10n + GAS_HEADROOM;
+      await assertWalletAuthorized(provider, account);
+      let txHash: Hex;
+      try {
+        txHash = await walletClient.sendTransaction({ ...base, gas, chain: null });
+      } catch (error) {
+        if (providerErrorCode(error) === 4001) throw error;
+        throw new EVMTransactionBroadcastError(rpcContractError(error));
+      }
+      if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) {
+        throw new Error("EVM wallet returned an invalid transaction hash");
+      }
+      await waitForReceipt(provider, txHash);
+      clearSuiteCache();
+      return txHash;
+    });
   } finally {
     transactionLocks.delete(identity);
   }

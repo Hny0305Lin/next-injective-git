@@ -33,6 +33,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert";
 import { Button } from "./components/ui/button";
 import { useWallet } from "./lib/WalletContext";
+import { cleanupLegacyWalletConnectStorage } from "./lib/walletconnect";
 import { DOCS_URL, buildSearchPath, matchPageSuggestion, parseSearchQuery } from "./lib/search";
 import { SEARCH_PREFIXES, parseSearchScope, searchSubmitTarget } from "./lib/search-prefix";
 import {
@@ -66,6 +67,7 @@ const LazySearch = lazy(() => import("./pages/Search"));
 const LazyDiscover = lazy(() => import("./pages/Discover"));
 const LazySettings = lazy(() => import("./pages/Settings"));
 const LazyWalletModal = lazy(() => import("./components/WalletModal").then(({ WalletModal }) => ({ default: WalletModal })));
+const LazyWalletManagerModal = lazy(() => import("./components/WalletManagerModal").then(({ WalletManagerModal }) => ({ default: WalletManagerModal })));
 const LazyRepo = lazy(() => import("./pages/Repo/index"));
 const LazyCreateRepository = lazy(() => import("./pages/CreateRepository"));
 const LazyMonitor = lazy(() => import("./pages/Monitor"));
@@ -163,7 +165,16 @@ export default function App() {
   const [cacheNotification, setCacheNotification] = useState<CacheNotification>(null);
   const [preferredTheme, setTheme] = useState<"light" | "dark">();
   const theme = preferredTheme ?? (browserReady && document.documentElement.classList.contains("dark") ? "dark" : "light");
-  const { address, connected, walletModalOpen, openWalletModal, closeWalletModal } = useWallet();
+  const {
+    address,
+    connected,
+    walletModalOpen,
+    walletAuthorizationRequired,
+    openWalletModal,
+    closeWalletModal,
+    walletManagerOpen,
+    closeWalletManager,
+  } = useWallet();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const historyListRef = useRef<HTMLDivElement>(null);
   const cfg = useMemo(() => browserReady ? loadConfig() : configForProfile(), [browserReady, configRevision]);
@@ -179,6 +190,13 @@ export default function App() {
     const refreshConfig = () => setConfigRevision((revision) => revision + 1);
     window.addEventListener(CONFIG_CHANGED_EVENT, refreshConfig);
     return () => window.removeEventListener(CONFIG_CHANGED_EVENT, refreshConfig);
+  }, []);
+
+  useEffect(() => {
+    void cleanupLegacyWalletConnectStorage().catch(() => undefined);
+    void import("./lib/suite-v5-checkout-storage")
+      .then(({ migrateLegacyCheckoutStorage }) => migrateLegacyCheckoutStorage())
+      .catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -759,9 +777,14 @@ export default function App() {
         </div>
       </header>
 
-      {walletModalOpen && (
+      {(walletModalOpen || walletAuthorizationRequired) && (
         <ErrorBoundary>
-          <Suspense fallback={null}><LazyWalletModal onClose={closeWalletModal} /></Suspense>
+          <Suspense fallback={null}><LazyWalletModal onClose={closeWalletModal} required={walletAuthorizationRequired} /></Suspense>
+        </ErrorBoundary>
+      )}
+      {walletManagerOpen && (
+        <ErrorBoundary>
+          <Suspense fallback={null}><LazyWalletManagerModal onClose={closeWalletManager} /></Suspense>
         </ErrorBoundary>
       )}
       <Toast />

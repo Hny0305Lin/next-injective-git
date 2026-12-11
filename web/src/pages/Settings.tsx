@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { PublicDirectoryHero } from "../components/PublicDirectoryHero";
 import { Switch } from "../components/ui/switch";
+import { useWallet } from "../lib/WalletContext";
 import { isKnownVersion } from "../lib/suite-compat";
 import {
   DEFAULT_PROFILE,
@@ -42,6 +43,9 @@ export default function Settings() {
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [savingUserProfile, setSavingUserProfile] = useState(false);
+  const [userProfileError, setUserProfileError] = useState("");
+  const { allowMultipleWallets, setAllowMultipleWallets, openWalletManager } = useWallet();
   const suiteEditable = canCustomizeSuites();
   const profile = NETWORK_PROFILES[profileId];
 
@@ -113,6 +117,18 @@ export default function Settings() {
     }
   };
 
+  const updateMultipleWalletPreference = async (enabled: boolean) => {
+    setSavingUserProfile(true);
+    setUserProfileError("");
+    try {
+      await setAllowMultipleWallets(enabled);
+    } catch (error) {
+      setUserProfileError(formatError(error));
+    } finally {
+      setSavingUserProfile(false);
+    }
+  };
+
   return (
     <div className="settings-page">
       <PublicDirectoryHero variant="settings" />
@@ -122,6 +138,28 @@ export default function Settings() {
           <p>Configure the network profile and inspect local test wallets.</p>
         </div>
       </div>
+
+      <section className="card settings settings-user-profile" aria-labelledby="user-profile-title">
+        <div className="settings-suite-heading">
+          <div>
+            <h2 id="user-profile-title" className="settings-section-title">User profile</h2>
+            <p className="muted settings-section-copy">
+              Choose whether this browser shares one active wallet across tabs or keeps a separate wallet in each tab.
+            </p>
+          </div>
+          <Switch
+            aria-labelledby="multiple-wallets-label"
+            checked={allowMultipleWallets}
+            onCheckedChange={(enabled) => void updateMultipleWalletPreference(enabled)}
+            disabled={savingUserProfile}
+          />
+        </div>
+        <div className="settings-user-profile-actions">
+          <span id="multiple-wallets-label">Allow multiple wallets in this browser</span>
+          <button type="button" onClick={openWalletManager}>Manage wallets</button>
+        </div>
+        {userProfileError && <div className="error settings-save-error" role="alert">{userProfileError}</div>}
+      </section>
 
       <section className="card settings" aria-labelledby="network-settings-title">
         <h2 id="network-settings-title" className="settings-section-title">Network profile</h2>

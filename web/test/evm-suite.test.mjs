@@ -79,6 +79,7 @@ import {
   subscribeWalletProviders,
   SUPPORTED_WALLETS,
 } from "../src/lib/wallet.ts";
+import { registerWalletAuthorization } from "../src/lib/wallet-authorization.ts";
 
 const DIRECTORY = "0x0000000000000000000000000000000000000001";
 const COORDINATOR = "0x0000000000000000000000000000000000000002";
@@ -644,15 +645,18 @@ test("registry reads use viem tuple decoding and stable repo IDs", async () => {
   });
 });
 
+let testWalletNumber = 0;
+
 function walletFixture({ receiptStatus = "0x1", sendError, estimateError } = {}) {
   const requests = [];
-  return {
+  const wallet = {
     requests,
     async request(request) {
       requests.push(request);
       switch (request.method) {
         case "wallet_switchEthereumChain": return null;
         case "eth_chainId": return "0x59f";
+        case "eth_accounts": return [OWNER];
         case "eth_requestAccounts": return [OWNER];
         case "eth_gasPrice": return "0x1";
         case "eth_estimateGas":
@@ -666,6 +670,8 @@ function walletFixture({ receiptStatus = "0x1", sendError, estimateError } = {})
       }
     },
   };
+  registerWalletAuthorization(wallet, `test-wallet-${++testWalletNumber}`, OWNER, false);
+  return wallet;
 }
 
 test("wallet writes estimate gas and broadcast an explicit legacy transaction at Injective minimum gasPrice", async () => {
@@ -736,6 +742,7 @@ test("createRepository validates availability and turns a rejected signature int
     this.requests.push(value);
     if (value.method === "wallet_switchEthereumChain") return null;
     if (value.method === "eth_chainId") return "0x59f";
+    if (value.method === "eth_accounts") return [OWNER];
     if (value.method === "eth_requestAccounts") return [OWNER];
     if (value.method === "eth_gasPrice") return "0x1";
     if (value.method === "eth_estimateGas") return "0x5208";
@@ -856,6 +863,7 @@ test("forkRepository preserves the confirmed v3 fork when metadata confirmation 
     if (value.method === "eth_getTransactionReceipt") return { status: "0x1", transactionHash: TX_HASH };
     if (value.method === "wallet_switchEthereumChain") return null;
     if (value.method === "eth_chainId") return "0x59f";
+    if (value.method === "eth_accounts") return [OWNER];
     if (value.method === "eth_requestAccounts") return [OWNER];
     if (value.method === "eth_gasPrice") return "0x1";
     if (value.method === "eth_estimateGas") return "0x5208";
@@ -979,6 +987,7 @@ test("receipt transport failures return a typed uncertain error carrying the tx 
     switch (value.method) {
       case "wallet_switchEthereumChain": return null;
       case "eth_chainId": return "0x59f";
+      case "eth_accounts": return [OWNER];
       case "eth_requestAccounts": return [OWNER];
       case "eth_gasPrice": return "0x1";
       case "eth_estimateGas": return "0x5208";
@@ -1019,7 +1028,7 @@ test("wallet connect is independent from Suite verification and keeps failures v
   assert.match(walletContext, /await ensureWalletChain\(provider, cfg\)/);
   assert.doesNotMatch(walletContext, /await verifySuite\(cfg\)/);
   assert.match(walletContext, /method: "eth_accounts"/);
-  assert.match(walletModal, /if \(await connect\(w\.id\)\) close\(\)/);
+  assert.match(walletModal, /if \(await connect\(w\.id\)\) setConnectionSucceeded\(true\)/);
   assert.match(walletModal, /const close = \(\) => \{[\s\S]*?onClose\(\);[\s\S]*?\};/);
   assert.match(walletModal, /Scan with a supported EVM wallet/);
   assert.match(walletModal, /supports Injective EVM testnet \(chain 1439\)/);

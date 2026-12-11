@@ -12,9 +12,21 @@ import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { WalletOptions } from "@/components/WalletModal";
-import { listenWalletEvent, useWallet } from "@/lib/WalletContext";
+import {
+  acquireWalletTransactionLock,
+  assertWalletAuthorized,
+  assertWalletAuthorizationCurrent,
+  listenWalletEvent,
+  useWallet,
+} from "@/lib/WalletContext";
 import { loadConfig } from "@/lib/profile";
-import { loadCheckoutRecord, saveCheckoutKey, saveCheckoutOrder, setCheckoutKeyLookup } from "@/lib/suite-v5-checkout-storage";
+import {
+  checkoutStorageScope,
+  loadCheckoutRecord,
+  saveCheckoutKey,
+  saveCheckoutOrder,
+  setCheckoutKeyLookup,
+} from "@/lib/suite-v5-checkout-storage";
 import { ensureWalletChain } from "@/lib/transport";
 import { truncateAddress } from "@/lib/utils";
 import { onWalletConnectSignatureSent, walletConnectCanSign, WALLETCONNECT_ID } from "@/lib/walletconnect";
@@ -157,8 +169,9 @@ export function SuiteV5Checkout({ profile, release, evmExplorer, evmRpc, renderP
   const { connected, provider, connecting, cancelWalletConnect, disconnect } = useWallet();
   const account = connected?.ethAddress.toLowerCase();
   const chain = connected?.chainId;
-  const scope = account && chain === profile.chainId
+  const runtimeScope = account && chain === profile.chainId
     ? JSON.stringify([account, chain, profile.directory.toLowerCase(), release.resource, release.digest]) : "";
+  const scope = runtimeScope ? checkoutStorageScope(runtimeScope) : "";
   const [open, setOpen] = useState(false);
   const [chooseWallet, setChooseWallet] = useState(false);
   const [identity, setIdentity] = useState<ReadingKey | null>(null);
@@ -231,7 +244,7 @@ export function SuiteV5Checkout({ profile, release, evmExplorer, evmRpc, renderP
         if (contextGeneration.current !== generation) return;
         setIdentity(validated || null);
         setSavedKey(validated?.publicKey ?? "");
-        setOrder(record.order && record.order.buyer === account ? record.order : null);
+        setOrder(record.order ? { ...record.order, buyer: account ?? "" } : null);
         if (record.identity && !validated) setStorageIssue("保存的密钥无法校验。请导入备份或签名恢复原订单。");
         if (!validated && (legacy || record.order)) {
           setNeedsLookup(true);
@@ -255,8 +268,8 @@ export function SuiteV5Checkout({ profile, release, evmExplorer, evmRpc, renderP
       if (downloadUrl.current) URL.revokeObjectURL(downloadUrl.current);
       downloadUrl.current = "";
     };
-    // scope includes chain, directory and the signed Release identifiers.
-  }, [account, chain, provider, scope, profile.directory, release.resource, release.digest]);
+    // The stored scope is a digest of the runtime wallet, chain, directory and Release identifiers.
+  }, [account, chain, provider, runtimeScope, scope, profile.directory, release.resource, release.digest]);
 
   function changeOpen(next: boolean) {
     if (!next) {
@@ -387,6 +400,7 @@ export function SuiteV5Checkout({ profile, release, evmExplorer, evmRpc, renderP
       const lookup = mobile && action === "lookup" ? new AbortController() : null;
       walletLookup.current = lookup;
       let walletChange: ReleaseIssue | undefined;
+      let releaseTransactionLock: (() => void) | undefined;
       const invalidateWallet = (message: string) => {
         if (walletChange) return;
         walletChange = new ReleaseIssue("WALLET-SESSION-CHANGED", message);
@@ -396,6 +410,7 @@ export function SuiteV5Checkout({ profile, release, evmExplorer, evmRpc, renderP
       const check = () => {
         checkInteraction();
         if (walletChange) throw walletChange;
+        assertWalletAuthorizationCurrent(provider, account);
       };
       const unsubscribe = [
         listenWalletEvent(provider, "accountsChanged", (accounts) => {
@@ -411,6 +426,7 @@ export function SuiteV5Checkout({ profile, release, evmExplorer, evmRpc, renderP
         listenWalletEvent(provider, "disconnect", () => invalidateWallet("钱包已断开。请重新连接原订单使用的钱包。")),
       ];
       try {
+        await assertWalletAuthorized(provider, account);
         const requireSigningSession = () => {
           if (mobile && !walletConnectCanSign(provider, profile.chainId, account)) {
             throw new ReleaseIssue("WALLETCONNECT-SESSION", "当前 WalletConnect 会话未授权此账户在链 1439 签名。请重新连接原钱包。");
@@ -421,8 +437,14 @@ export function SuiteV5Checkout({ profile, release, evmExplorer, evmRpc, renderP
         const signMessage = wallet.signMessage;
         wallet.signMessage = async ({ message }) => {
           check();
+          await assertWalletAuthorized(provider, account);
           requireSigningSession();
-          if (!lookup) return signMessage({ message });
+          if (!lookup) {
+            const signature = await signMessage({ message });
+            check();
+            await assertWalletAuthorized(provider, account);
+            return signature;
+          }
           lookup.signal.throwIfAborted();
           setStatus("正在通过 WalletConnect 发送订单查询签名请求…");
           const stop = onWalletConnectSignatureSent(provider, profile.chainId, stringToHex(message), account, () => {
@@ -440,12 +462,22 @@ export function SuiteV5Checkout({ profile, release, evmExplorer, evmRpc, renderP
               signMessage({ message }),
             ]);
             check();
+            await assertWalletAuthorized(provider, account);
             setStatus("已收到签名，正在查询原订单…");
             return signature;
           } finally {
             signal.removeEventListener("abort", abort);
             stop();
           }
+        };
+        const sendTransaction = wallet.sendTransaction;
+        wallet.sendTransaction = async (transaction) => {
+          check();
+          await assertWalletAuthorized(provider, account);
+          releaseTransactionLock ??= await acquireWalletTransactionLock();
+          check();
+          await assertWalletAuthorized(provider, account);
+          return sendTransaction(transaction);
         };
         const usedKey = identityForAction ?? await encryptionIdentity();
         check();
@@ -509,6 +541,7 @@ export function SuiteV5Checkout({ profile, release, evmExplorer, evmRpc, renderP
           await action(flow, wallet, check);
         }
       } finally {
+        releaseTransactionLock?.();
         walletLookup.current = null;
         unsubscribe.forEach((remove) => remove());
       }

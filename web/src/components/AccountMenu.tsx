@@ -1,10 +1,10 @@
 import { useState, useRef, useEffect } from "react";
-import { Copy, LogOut } from "lucide-react";
+import { Copy, LogOut, WalletCards } from "lucide-react";
 import { useWallet } from "../lib/WalletContext";
 import { showToast } from "./Toast";
 
 export default function AccountMenu() {
-  const { connected, disconnect } = useWallet();
+  const { connected, disconnect, openWalletManager } = useWallet();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -42,6 +42,9 @@ export default function AccountMenu() {
           </div>
           <code className="mono account-addr">{connected.address}</code>
           <div className="account-menu-divider" />
+          <button className="account-menu-item" onClick={() => { openWalletManager(); setOpen(false); }}>
+            <WalletCards size={14} /> Manage wallets
+          </button>
           <button className="account-menu-item" onClick={() => { disconnect(); setOpen(false); }}>
             <LogOut size={14} /> Disconnect
           </button>

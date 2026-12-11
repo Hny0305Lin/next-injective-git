@@ -4,6 +4,7 @@ import { CircleAlert, ExternalLink, LoaderCircle, QrCode } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { isWalletInstalled, subscribeWalletProviders, SUPPORTED_WALLETS } from "../lib/wallet";
 import { useWallet } from "../lib/WalletContext";
+import { displayMaskedAddress } from "../lib/user-profile-wallets";
 import "../lib/wallet-icons";
 import { Alert, AlertDescription } from "./ui/alert";
 import { Button } from "./ui/button";
@@ -11,12 +12,15 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dial
 import "./WalletModal.css";
 
 // A compact injected EVM wallet picker for Suite transactions.
-export function WalletOptions({ onConnected: onClose }: { onConnected: () => void }) {
+export function WalletOptions({ onConnected: onClose, required = false }: { onConnected: () => void; required?: boolean }) {
   const {
     connect,
     connectWalletConnect,
+    reconnectWalletRecord,
     connecting,
     error,
+    notice,
+    walletRecords,
     walletConnectConfigured,
     walletConnectPairing,
     walletConnectUri,
@@ -27,6 +31,7 @@ export function WalletOptions({ onConnected: onClose }: { onConnected: () => voi
   const [showWalletConnect, setShowWalletConnect] = useState(false);
 
   const [connectionId, setConnectionId] = useState("");
+  const [connectionSucceeded, setConnectionSucceeded] = useState(false);
 
   const close = () => {
     // Cancellation is a no-op when no pairing is active and avoids a stale
@@ -40,7 +45,7 @@ export function WalletOptions({ onConnected: onClose }: { onConnected: () => voi
     setConnectionId(crypto.randomUUID());
     setShowWalletConnect(true);
     void connectWalletConnect().then((ok) => {
-      if (ok) close();
+      if (ok) setConnectionSucceeded(true);
     });
   };
 
@@ -66,6 +71,14 @@ export function WalletOptions({ onConnected: onClose }: { onConnected: () => voi
 
   useEffect(() => () => cancelWalletConnect(), [cancelWalletConnect]);
 
+  useEffect(() => {
+    if (required && walletConnectPairing) setShowWalletConnect(true);
+  }, [required, walletConnectPairing]);
+
+  useEffect(() => {
+    if (connectionSucceeded && !notice) close();
+  }, [close, connectionSucceeded, notice]);
+
   return (
     <div>
         {showWalletConnect ? (
@@ -90,12 +103,31 @@ export function WalletOptions({ onConnected: onClose }: { onConnected: () => voi
             </div>
             <Button variant="outline" onClick={() => { cancelWalletConnect(); setShowWalletConnect(false); }}>{walletConnectPairing ? "Cancel pairing" : "Back to wallets"}</Button>
             {error && connectionId && <Alert variant="destructive"><AlertDescription>{error} · Request ID {connectionId}</AlertDescription></Alert>}
+            {notice && <Alert role="status"><AlertDescription>{notice}</AlertDescription></Alert>}
           </div>
         ) : (
           <>
             <div className="modal-sub muted">
-              Connect an EVM wallet on Igit to interact with the network.
+              {required ? "Choose a saved wallet to reauthorize this page, or connect another wallet." : "Connect an EVM wallet on Igit to interact with the network."}
             </div>
+            {required && walletRecords.length > 0 && (
+              <div className="wallet-reconnect-list" aria-label="Saved wallet records">
+                {walletRecords.map((record) => (
+                  <Button key={record.id} variant="outline" disabled={connecting}
+                    onClick={async () => {
+                      setConnectionId(crypto.randomUUID());
+                      if (await reconnectWalletRecord(record.id)) setConnectionSucceeded(true);
+                    }}>
+                    {record.sourceLabel} · {displayMaskedAddress(record)}
+                    {walletRecords.filter((candidate) => candidate.sourceId === record.sourceId
+                      && candidate.addressPrefix === record.addressPrefix
+                      && candidate.addressSuffix === record.addressSuffix).length > 1
+                      && ` · Record ${record.id.slice(-4)}`}
+                    {connecting && <LoaderCircle size={14} className="spin" />}
+                  </Button>
+                ))}
+              </div>
+            )}
             <div className="walletconnect-entry">
               <Button
                 variant="outline"
@@ -134,7 +166,7 @@ export function WalletOptions({ onConnected: onClose }: { onConnected: () => voi
                         disabled={connecting}
                         onClick={async () => {
                           setConnectionId(crypto.randomUUID());
-                          if (await connect(w.id)) close();
+                          if (await connect(w.id)) setConnectionSucceeded(true);
                         }}
                       >
                         {connecting ? "…" : "Connect"}
@@ -149,19 +181,24 @@ export function WalletOptions({ onConnected: onClose }: { onConnected: () => voi
               })}
             </div>
             {error && connectionId && <Alert variant="destructive"><AlertDescription>{error} · Request ID {connectionId}</AlertDescription></Alert>}
+            {notice && <Alert role="status"><AlertDescription>{notice}</AlertDescription></Alert>}
           </>
         )}
     </div>
   );
 }
 
-export function WalletModal({ onClose }: { onClose: () => void }) {
+export function WalletModal({ onClose, required = false }: { onClose: () => void; required?: boolean }) {
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog open onOpenChange={(open) => { if (!open && !required) onClose(); }}>
       <DialogContent className="wallet-modal sm:max-w-md">
-        <DialogTitle>Connect a wallet</DialogTitle>
-        <DialogDescription className="sr-only">Select an EVM wallet or pair a mobile wallet with WalletConnect.</DialogDescription>
-        <WalletOptions onConnected={onClose} />
+        <DialogTitle>{required ? "Wallet authorization required" : "Connect a wallet"}</DialogTitle>
+        <DialogDescription className={required ? "wallet-required-description" : "sr-only"}>
+          {required
+            ? "Writing is paused on this page. Reauthorize a wallet to resume."
+            : "Select an EVM wallet or pair a mobile wallet with WalletConnect."}
+        </DialogDescription>
+        <WalletOptions onConnected={onClose} required={required} />
       </DialogContent>
     </Dialog>
   );
